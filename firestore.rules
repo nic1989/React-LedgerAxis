@@ -1,0 +1,1237 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny Everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // =========================================================================
+    // PRIMITIVE HELPERS
+    // =========================================================================
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'neerajbwr89@gmail.com';
+    }
+
+    function isFirmOwnerOrAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in ['owner', 'admin']
+      );
+    }
+
+    function isFirmStaff() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() &&
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isClientMember(docData) {
+      return isVerifiedUser() &&
+        request.auth.token.email is string &&
+        docData.portalUserEmails is list &&
+        request.auth.token.email in docData.portalUserEmails;
+    }
+
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidEmailList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || (val[0] is string && val[0].size() <= 160));
+    }
+
+    function isValidStringList(val, maxLen, maxItemLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || (val[0] is string && val[0].size() <= maxItemLen));
+    }
+
+    function isValidMapList(val, maxLen) {
+      return val is list && val.size() <= maxLen && (val.size() == 0 || val[0] is map);
+    }
+
+    function clientExists(clientId) {
+      return isValidId(clientId) && exists(/databases/$(database)/documents/clients/$(clientId));
+    }
+
+    // =========================================================================
+    // VALIDATION BLUEPRINTS (ANTI-UPDATE-GAP)
+    // =========================================================================
+
+    function isValidAdminUser(data) {
+      return data.keys().hasAll(['email', 'name', 'role', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'name', 'role', 'firmId', 'allowedClientIds', 'documentPermissions', 'createdAt']) &&
+        isValidString(data.email, 3, 160) &&
+        isValidString(data.name, 1, 120) &&
+        data.role in ['owner', 'admin', 'ca', 'manager', 'employee'] &&
+        (!('firmId' in data) || isValidString(data.firmId, 1, 80)) &&
+        (!('allowedClientIds' in data) || isValidStringList(data.allowedClientIds, 100, 128)) &&
+        (!('documentPermissions' in data) || (data.documentPermissions is map && data.documentPermissions.keys().size() <= 10)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'designation', 'createdAt', 'updatedAt']) &&
+        data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'requestedRole', 'designation', 'createdAt', 'updatedAt']) &&
+        data.uid == userId &&
+        isValidString(data.uid, 1, 128) &&
+        isValidString(data.email, 3, 160) &&
+        isValidString(data.displayName, 1, 120) &&
+        data.role in ['owner', 'admin', 'ca', 'manager', 'employee', 'client'] &&
+        (!('requestedRole' in data) || data.requestedRole in ['client', 'ca']) &&
+        isValidString(data.designation, 0, 100) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data) {
+      return data.keys().hasAll([
+          'clientCode', 'name', 'entityType', 'category', 'status', 'pan', 'tan', 'cin',
+          'otherRegistrations', 'gstRegistrations', 'primaryEmail', 'phone', 'address', 'city',
+          'state', 'responsibleCaName', 'responsibleCaEmail', 'authorizedReps', 'portalUserEmails',
+          'portalUsers', 'fyRecords', 'notes', 'instructions', 'portalAccessToken', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientCode', 'name', 'entityType', 'category', 'status', 'pan', 'tan', 'cin',
+          'otherRegistrations', 'gstRegistrations', 'primaryEmail', 'phone',
+          'whatsappNumber', 'whatsappOptIn', 'whatsappConsentDate', 'whatsappConsentSource', 'preferredLanguage',
+          'address', 'city', 'state', 'responsibleCaName', 'responsibleCaEmail', 'authorizedReps',
+          'portalUserEmails', 'portalUsers', 'fyRecords', 'notes', 'instructions', 'portalAccessToken',
+          'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.clientCode, 1, 32) &&
+        isValidString(data.name, 1, 160) &&
+        data.entityType in ['Individual', 'Proprietorship', 'Partnership', 'LLP', 'Company'] &&
+        data.category in ['Individual', 'Business', 'Company', 'Startup', 'NRI', 'Trust', 'HUF'] &&
+        data.status in ['active', 'archived'] &&
+        isValidString(data.pan, 0, 20) &&
+        isValidString(data.tan, 0, 20) &&
+        isValidString(data.cin, 0, 32) &&
+        isValidString(data.otherRegistrations, 0, 300) &&
+        isValidMapList(data.gstRegistrations, 20) &&
+        isValidString(data.primaryEmail, 3, 160) &&
+        isValidString(data.phone, 0, 32) &&
+        (!('whatsappNumber' in data) || isValidString(data.whatsappNumber, 0, 32)) &&
+        (!('whatsappOptIn' in data) || data.whatsappOptIn is bool) &&
+        (!('whatsappConsentDate' in data) || isValidString(data.whatsappConsentDate, 0, 32)) &&
+        (!('whatsappConsentSource' in data) || isValidString(data.whatsappConsentSource, 0, 120)) &&
+        (!('preferredLanguage' in data) || data.preferredLanguage in ['en', 'hi', 'gu']) &&
+        isValidString(data.address, 0, 400) &&
+        isValidString(data.city, 0, 80) &&
+        isValidString(data.state, 0, 80) &&
+        isValidString(data.responsibleCaName, 1, 120) &&
+        isValidString(data.responsibleCaEmail, 0, 160) &&
+        isValidMapList(data.authorizedReps, 15) &&
+        isValidEmailList(data.portalUserEmails, 20) &&
+        isValidMapList(data.portalUsers, 20) &&
+        isValidMapList(data.fyRecords, 10) &&
+        isValidString(data.notes, 0, 2000) &&
+        isValidString(data.instructions, 0, 2000) &&
+        isValidString(data.portalAccessToken, 8, 128) &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidRequestTemplate(data) {
+      return data.keys().hasAll([
+          'name', 'category', 'description', 'isSystem', 'items', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'category', 'description', 'isSystem', 'items', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.name, 1, 160) &&
+        data.category in ['GST', 'ITR', 'TDS', 'Audit', 'ROC', 'Custom'] &&
+        isValidString(data.description, 0, 600) &&
+        data.isSystem is bool &&
+        isValidMapList(data.items, 30) &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidDocumentRequest(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'portalUserEmails', 'title', 'category', 'templateId',
+          'financialYear', 'month', 'dueDate', 'status', 'instructions', 'requiredItems',
+          'completenessScore', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'portalUserEmails', 'title', 'category', 'templateId',
+          'financialYear', 'month', 'dueDate', 'status', 'instructions', 'requiredItems',
+          'completenessScore', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidEmailList(data.portalUserEmails, 20) &&
+        isValidString(data.title, 1, 180) &&
+        data.category in ['GST', 'ITR', 'TDS', 'Audit', 'ROC', 'Custom'] &&
+        isValidString(data.templateId, 0, 128) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.month, 1, 32) &&
+        isValidString(data.dueDate, 4, 32) &&
+        data.status in ['pending', 'partial', 'submitted', 'in_review', 'approved', 'rejected'] &&
+        isValidString(data.instructions, 0, 2000) &&
+        isValidMapList(data.requiredItems, 30) &&
+        data.completenessScore is number && data.completenessScore >= 0 && data.completenessScore <= 100 &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidClientDocument(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'portalUserEmails', 'requestId', 'requestItemId', 'fileName',
+          'originalName', 'mimeType', 'fileSize', 'storagePath', 'sha256', 'category', 'documentType',
+          'direction', 'financialYear', 'month', 'status', 'reviewerNote', 'version', 'versionHistory',
+          'aiAnalysis', 'uploadedBy', 'uploadedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'portalUserEmails', 'requestId', 'requestItemId', 'fileName',
+          'originalName', 'mimeType', 'fileSize', 'storagePath', 'sha256', 'category', 'documentType',
+          'direction', 'financialYear', 'month', 'status', 'reviewerNote', 'version', 'versionHistory',
+          'aiAnalysis', 'accessLevel', 'uploadedBy', 'uploadedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidEmailList(data.portalUserEmails, 20) &&
+        isValidString(data.requestId, 0, 128) &&
+        isValidString(data.requestItemId, 0, 128) &&
+        isValidString(data.fileName, 1, 260) &&
+        isValidString(data.originalName, 1, 260) &&
+        isValidString(data.mimeType, 1, 120) &&
+        data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 52428800 &&
+        isValidString(data.storagePath, 1, 400) &&
+        isValidString(data.sha256, 0, 128) &&
+        isValidString(data.category, 1, 64) &&
+        isValidString(data.documentType, 1, 100) &&
+        data.direction in ['client_upload', 'firm_report'] &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.month, 1, 32) &&
+        data.status in ['pending', 'approved', 'rejected', 'additional_requested'] &&
+        isValidString(data.reviewerNote, 0, 1000) &&
+        data.version is number && data.version >= 1 && data.version <= 100 &&
+        isValidMapList(data.versionHistory, 20) &&
+        data.aiAnalysis is map && data.aiAnalysis.keys().size() <= 25 &&
+        (!('accessLevel' in data) || data.accessLevel in ['all_staff', 'managers_only', 'owner_only']) &&
+        isValidString(data.uploadedBy, 1, 128) &&
+        isValidString(data.uploadedByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidComplianceItem(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'portalUserEmails', 'financialYear', 'period', 'complianceType',
+          'title', 'dueDate', 'status', 'acknowledgementNo', 'filedDate', 'assignedTo', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'portalUserEmails', 'financialYear', 'period', 'complianceType',
+          'returnSubType', 'customTypeName', 'title', 'dueDate', 'originalDueDate', 'holidayAdjusted',
+          'recurrence', 'officialCircularRef', 'linkedTaskId', 'notes',
+          'status', 'acknowledgementNo', 'filedDate', 'assignedTo', 'createdBy',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidEmailList(data.portalUserEmails, 20) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.period, 1, 32) &&
+        data.complianceType in ['GST', 'ITR', 'TDS', 'Audit', 'ROC', 'Advance Tax', 'Custom'] &&
+        (!('returnSubType' in data) || isValidString(data.returnSubType, 0, 64)) &&
+        (!('customTypeName' in data) || isValidString(data.customTypeName, 0, 80)) &&
+        isValidString(data.title, 1, 180) &&
+        isValidString(data.dueDate, 4, 32) &&
+        (!('originalDueDate' in data) || isValidString(data.originalDueDate, 0, 32)) &&
+        (!('holidayAdjusted' in data) || data.holidayAdjusted is bool) &&
+        (!('recurrence' in data) || data.recurrence in ['none', 'monthly', 'quarterly', 'half_yearly', 'yearly']) &&
+        (!('officialCircularRef' in data) || isValidString(data.officialCircularRef, 0, 160)) &&
+        (!('linkedTaskId' in data) || isValidString(data.linkedTaskId, 0, 128)) &&
+        (!('notes' in data) || isValidString(data.notes, 0, 1000)) &&
+        data.status in ['upcoming', 'in_progress', 'pending_docs', 'filed', 'overdue'] &&
+        isValidString(data.acknowledgementNo, 0, 80) &&
+        isValidString(data.filedDate, 0, 32) &&
+        isValidString(data.assignedTo, 1, 120) &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidComplianceConfig(data) {
+      return data.keys().hasAll([
+          'configType', 'name', 'category', 'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'configType', 'name', 'category', 'returnSubType', 'frequency', 'dueDay', 'dueMonth',
+          'holidayDate', 'holidayScope', 'shiftOnHoliday', 'officialSourceRef', 'lastVerifiedDate',
+          'description', 'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.configType in ['due_date_rule', 'holiday', 'custom_type'] &&
+        isValidString(data.name, 1, 160) &&
+        isValidString(data.category, 1, 64) &&
+        (!('returnSubType' in data) || isValidString(data.returnSubType, 0, 64)) &&
+        (!('frequency' in data) || data.frequency in ['none', 'monthly', 'quarterly', 'half_yearly', 'yearly']) &&
+        (!('dueDay' in data) || (data.dueDay is number && data.dueDay >= 0 && data.dueDay <= 31)) &&
+        (!('dueMonth' in data) || (data.dueMonth is number && data.dueMonth >= 0 && data.dueMonth <= 12)) &&
+        (!('holidayDate' in data) || isValidString(data.holidayDate, 0, 32)) &&
+        (!('holidayScope' in data) || isValidString(data.holidayScope, 0, 64)) &&
+        (!('shiftOnHoliday' in data) || data.shiftOnHoliday is bool) &&
+        (!('officialSourceRef' in data) || isValidString(data.officialSourceRef, 0, 240)) &&
+        (!('lastVerifiedDate' in data) || isValidString(data.lastVerifiedDate, 0, 32)) &&
+        (!('description' in data) || isValidString(data.description, 0, 600)) &&
+        data.active is bool &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidInvoice(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'portalUserEmails', 'invoiceNumber', 'financialYear',
+          'issueDate', 'dueDate', 'serviceDescription', 'subtotal', 'gstAmount', 'totalAmount',
+          'paidAmount', 'status', 'paymentMethod', 'paidDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'portalUserEmails', 'invoiceNumber', 'financialYear',
+          'issueDate', 'dueDate', 'serviceDescription', 'lineItems', 'gstEnabled', 'gstRate',
+          'gstType', 'cgstAmount', 'sgstAmount', 'igstAmount', 'clientGstin', 'placeOfSupply',
+          'billingCycle', 'feeStructureId', 'subtotal', 'gstAmount', 'totalAmount',
+          'creditAdjusted', 'paidAmount', 'payments', 'reminderCount', 'lastReminderAt', 'notes',
+          'status', 'paymentMethod', 'paidDate', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidEmailList(data.portalUserEmails, 20) &&
+        isValidString(data.invoiceNumber, 1, 48) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.issueDate, 4, 32) &&
+        isValidString(data.dueDate, 4, 32) &&
+        isValidString(data.serviceDescription, 1, 400) &&
+        (!('lineItems' in data) || isValidMapList(data.lineItems, 25)) &&
+        (!('gstEnabled' in data) || data.gstEnabled is bool) &&
+        (!('gstRate' in data) || (data.gstRate is number && data.gstRate >= 0 && data.gstRate <= 28)) &&
+        (!('gstType' in data) || data.gstType in ['CGST_SGST', 'IGST', 'EXEMPT']) &&
+        (!('cgstAmount' in data) || (data.cgstAmount is number && data.cgstAmount >= 0)) &&
+        (!('sgstAmount' in data) || (data.sgstAmount is number && data.sgstAmount >= 0)) &&
+        (!('igstAmount' in data) || (data.igstAmount is number && data.igstAmount >= 0)) &&
+        (!('clientGstin' in data) || isValidString(data.clientGstin, 0, 20)) &&
+        (!('placeOfSupply' in data) || isValidString(data.placeOfSupply, 0, 80)) &&
+        (!('billingCycle' in data) || data.billingCycle in ['one_time', 'monthly', 'quarterly', 'yearly']) &&
+        (!('feeStructureId' in data) || isValidString(data.feeStructureId, 0, 128)) &&
+        data.subtotal is number && data.subtotal >= 0 &&
+        data.gstAmount is number && data.gstAmount >= 0 &&
+        data.totalAmount is number && data.totalAmount >= 0 &&
+        (!('creditAdjusted' in data) || (data.creditAdjusted is number && data.creditAdjusted >= 0)) &&
+        data.paidAmount is number && data.paidAmount >= 0 &&
+        (!('payments' in data) || isValidMapList(data.payments, 50)) &&
+        (!('reminderCount' in data) || (data.reminderCount is number && data.reminderCount >= 0 && data.reminderCount <= 1000)) &&
+        (!('lastReminderAt' in data) || isValidString(data.lastReminderAt, 0, 40)) &&
+        (!('notes' in data) || isValidString(data.notes, 0, 1000)) &&
+        data.status in ['draft', 'unpaid', 'partially_paid', 'paid', 'overdue'] &&
+        isValidString(data.paymentMethod, 0, 64) &&
+        isValidString(data.paidDate, 0, 32) &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFeeStructure(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'title', 'serviceCategory', 'billingCycle', 'baseFee',
+          'gstEnabled', 'gstRate', 'gstType', 'sacCode', 'nextBillingDate', 'autoGenerateReminder',
+          'active', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'title', 'serviceCategory', 'billingCycle', 'baseFee',
+          'gstEnabled', 'gstRate', 'gstType', 'sacCode', 'nextBillingDate', 'autoGenerateReminder',
+          'active', 'notes', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.title, 1, 180) &&
+        data.serviceCategory in ['GST', 'ITR', 'TDS', 'Audit', 'ROC', 'Retainer', 'Advisory'] &&
+        data.billingCycle in ['one_time', 'monthly', 'quarterly', 'yearly'] &&
+        data.baseFee is number && data.baseFee >= 0 &&
+        data.gstEnabled is bool &&
+        data.gstRate is number && data.gstRate >= 0 && data.gstRate <= 28 &&
+        data.gstType in ['CGST_SGST', 'IGST', 'EXEMPT'] &&
+        isValidString(data.sacCode, 0, 16) &&
+        isValidString(data.nextBillingDate, 4, 32) &&
+        data.autoGenerateReminder is bool &&
+        data.active is bool &&
+        isValidString(data.notes, 0, 600) &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCreditNote(data) {
+      return data.keys().hasAll([
+          'creditNoteNumber', 'clientId', 'clientName', 'invoiceId', 'invoiceNumber',
+          'financialYear', 'issueDate', 'reason', 'baseAmount', 'gstAmount', 'totalCredit',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'creditNoteNumber', 'clientId', 'clientName', 'invoiceId', 'invoiceNumber',
+          'financialYear', 'issueDate', 'reason', 'baseAmount', 'gstAmount', 'totalCredit',
+          'status', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.creditNoteNumber, 1, 48) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.invoiceId, 0, 128) &&
+        isValidString(data.invoiceNumber, 0, 48) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.issueDate, 4, 32) &&
+        isValidString(data.reason, 1, 400) &&
+        data.baseAmount is number && data.baseAmount >= 0 &&
+        data.gstAmount is number && data.gstAmount >= 0 &&
+        data.totalCredit is number && data.totalCredit >= 0 &&
+        data.status in ['issued', 'applied', 'cancelled'] &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFirmSettings(data, firmId) {
+      return data.keys().hasAll([
+          'firmId', 'firmName', 'firmGstin', 'firmPan', 'firmAddress', 'firmCity', 'firmState',
+          'firmEmail', 'firmPhone', 'bankDetails', 'invoicePrefix', 'defaultGstRate',
+          'require2faForStaff', 'sessionTimeoutMinutes', 'dataRetentionYears',
+          'autoDeleteArchivedAfterDays', 'backupFrequency', 'lastBackupAt', 'encryptionMode',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'firmId', 'firmName', 'firmGstin', 'firmPan', 'firmAddress', 'firmCity', 'firmState',
+          'firmEmail', 'firmPhone', 'bankDetails', 'invoicePrefix', 'defaultGstRate',
+          'require2faForStaff', 'sessionTimeoutMinutes', 'dataRetentionYears',
+          'autoDeleteArchivedAfterDays', 'backupFrequency', 'lastBackupAt', 'encryptionMode',
+          'updatedBy', 'updatedAt'
+        ]) &&
+        data.firmId == firmId &&
+        isValidString(data.firmId, 1, 80) &&
+        isValidString(data.firmName, 1, 160) &&
+        isValidString(data.firmGstin, 0, 20) &&
+        isValidString(data.firmPan, 0, 20) &&
+        isValidString(data.firmAddress, 0, 400) &&
+        isValidString(data.firmCity, 0, 80) &&
+        isValidString(data.firmState, 0, 80) &&
+        isValidString(data.firmEmail, 0, 160) &&
+        isValidString(data.firmPhone, 0, 32) &&
+        isValidString(data.bankDetails, 0, 400) &&
+        isValidString(data.invoicePrefix, 1, 24) &&
+        data.defaultGstRate is number && data.defaultGstRate >= 0 && data.defaultGstRate <= 28 &&
+        data.require2faForStaff is bool &&
+        data.sessionTimeoutMinutes is number && data.sessionTimeoutMinutes >= 5 && data.sessionTimeoutMinutes <= 1440 &&
+        data.dataRetentionYears is number && data.dataRetentionYears >= 1 && data.dataRetentionYears <= 20 &&
+        data.autoDeleteArchivedAfterDays is number && data.autoDeleteArchivedAfterDays >= 0 && data.autoDeleteArchivedAfterDays <= 3650 &&
+        data.backupFrequency in ['daily', 'weekly', 'manual'] &&
+        isValidString(data.lastBackupAt, 0, 40) &&
+        isValidString(data.encryptionMode, 1, 80) &&
+        isValidString(data.updatedBy, 1, 128) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidSecurityAuditLog(data) {
+      return data.keys().hasAll([
+          'firmId', 'category', 'action', 'severity', 'targetType', 'targetId',
+          'description', 'actorUid', 'actorEmail', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'firmId', 'category', 'action', 'severity', 'targetType', 'targetId',
+          'description', 'actorUid', 'actorEmail', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        isValidString(data.firmId, 1, 80) &&
+        data.category in ['auth', 'rbac', 'billing', 'document', 'client', 'security', 'backup', 'export'] &&
+        isValidString(data.action, 1, 100) &&
+        data.severity in ['info', 'warning', 'critical'] &&
+        isValidString(data.targetType, 0, 64) &&
+        isValidString(data.targetId, 0, 128) &&
+        isValidString(data.description, 1, 600) &&
+        data.actorUid == request.auth.uid &&
+        isValidString(data.actorEmail, 3, 160) &&
+        isValidString(data.actorName, 1, 120) &&
+        isValidString(data.actorRole, 1, 32) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidLoginSession(data) {
+      return data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role', 'firmId', 'deviceLabel', 'browser',
+          'twoFactorVerified', 'status', 'loginAt', 'lastActiveAt', 'revokedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'firmId', 'deviceLabel', 'browser',
+          'twoFactorVerified', 'status', 'loginAt', 'lastActiveAt', 'revokedAt'
+        ]) &&
+        isValidString(data.uid, 1, 128) &&
+        isValidString(data.email, 3, 160) &&
+        isValidString(data.displayName, 1, 120) &&
+        isValidString(data.role, 1, 32) &&
+        isValidString(data.firmId, 1, 80) &&
+        isValidString(data.deviceLabel, 1, 120) &&
+        isValidString(data.browser, 1, 80) &&
+        data.twoFactorVerified is bool &&
+        data.status in ['active', 'revoked', 'signed_out'] &&
+        data.loginAt is timestamp &&
+        data.lastActiveAt is timestamp &&
+        isValidString(data.revokedAt, 0, 40);
+    }
+
+    function isValidClientQuery(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'portalUserEmails', 'subject', 'category', 'priority', 'status',
+          'financialYear', 'createdBy', 'createdByName', 'createdByRole', 'lastMessagePreview',
+          'messageCount', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'portalUserEmails', 'subject', 'category', 'priority', 'status',
+          'financialYear', 'createdBy', 'createdByName', 'createdByRole', 'lastMessagePreview',
+          'messageCount', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidEmailList(data.portalUserEmails, 20) &&
+        isValidString(data.subject, 1, 200) &&
+        data.category in ['GST', 'ITR', 'TDS', 'Audit', 'ROC', 'Billing', 'General'] &&
+        data.priority in ['low', 'normal', 'high'] &&
+        data.status in ['open', 'in_progress', 'resolved'] &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdByRole in ['ca', 'client'] &&
+        isValidString(data.lastMessagePreview, 0, 300) &&
+        data.messageCount is number && data.messageCount >= 0 && data.messageCount <= 5000 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidQueryMessage(data) {
+      return data.keys().hasAll([
+          'senderUid', 'senderName', 'senderRole', 'body', 'attachmentName', 'attachmentStoragePath', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'senderUid', 'senderName', 'senderRole', 'body', 'attachmentName', 'attachmentStoragePath', 'createdAt'
+        ]) &&
+        data.senderUid == request.auth.uid &&
+        isValidString(data.senderName, 1, 120) &&
+        data.senderRole in ['ca', 'client'] &&
+        isValidString(data.body, 1, 3000) &&
+        isValidString(data.attachmentName, 0, 260) &&
+        isValidString(data.attachmentStoragePath, 0, 400) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidCommunicationTemplate(data) {
+      return data.keys().hasAll([
+          'name', 'eventType', 'channel', 'metaTemplateName', 'metaApprovalStatus',
+          'subjectEn', 'bodyEn', 'bodyHi', 'bodyGu', 'isSystem', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'eventType', 'channel', 'metaTemplateName', 'metaApprovalStatus',
+          'subjectEn', 'bodyEn', 'bodyHi', 'bodyGu', 'isSystem', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.name, 1, 160) &&
+        data.eventType in ['document_request', 'document_reminder', 'document_rejected', 'filing_completed', 'payment_reminder', 'advance_tax_reminder', 'custom'] &&
+        data.channel in ['whatsapp', 'email', 'in_app', 'all'] &&
+        isValidString(data.metaTemplateName, 0, 100) &&
+        data.metaApprovalStatus in ['approved', 'pending_review', 'local_custom'] &&
+        isValidString(data.subjectEn, 0, 200) &&
+        isValidString(data.bodyEn, 1, 2000) &&
+        isValidString(data.bodyHi, 0, 2000) &&
+        isValidString(data.bodyGu, 0, 2000) &&
+        data.isSystem is bool &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidCommunicationLog(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'portalUserEmails', 'channel', 'eventType', 'language',
+          'templateId', 'templateName', 'campaignId', 'recipient', 'subject', 'messageBody',
+          'consentVerified', 'providerMode', 'providerMessageId', 'deliveryStatus',
+          'clientResponse', 'errorMessage', 'sentByUid', 'sentByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'portalUserEmails', 'channel', 'eventType', 'language',
+          'templateId', 'templateName', 'campaignId', 'recipient', 'subject', 'messageBody',
+          'consentVerified', 'providerMode', 'providerMessageId', 'deliveryStatus',
+          'clientResponse', 'errorMessage', 'sentByUid', 'sentByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidEmailList(data.portalUserEmails, 20) &&
+        data.channel in ['whatsapp', 'email', 'in_app'] &&
+        data.eventType in ['document_request', 'document_reminder', 'document_rejected', 'filing_completed', 'payment_reminder', 'advance_tax_reminder', 'custom'] &&
+        data.language in ['en', 'hi', 'gu'] &&
+        isValidString(data.templateId, 0, 128) &&
+        isValidString(data.templateName, 0, 160) &&
+        isValidString(data.campaignId, 0, 128) &&
+        isValidString(data.recipient, 1, 160) &&
+        isValidString(data.subject, 0, 200) &&
+        isValidString(data.messageBody, 1, 2500) &&
+        data.consentVerified is bool &&
+        data.providerMode in ['whatsapp_cloud_api', 'resend_email', 'in_app_native', 'sandbox_preview'] &&
+        isValidString(data.providerMessageId, 0, 160) &&
+        data.deliveryStatus in ['queued', 'sent', 'delivered', 'read', 'replied', 'failed', 'consent_skipped'] &&
+        isValidString(data.clientResponse, 0, 1000) &&
+        isValidString(data.errorMessage, 0, 400) &&
+        isValidString(data.sentByUid, 1, 128) &&
+        isValidString(data.sentByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll([
+          'recipientScope', 'clientId', 'clientName', 'portalUserEmails', 'category',
+          'severity', 'title', 'body', 'isRead', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'recipientScope', 'clientId', 'clientName', 'portalUserEmails', 'category',
+          'severity', 'title', 'body', 'isRead', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.recipientScope in ['firm', 'client'] &&
+        isValidString(data.clientId, 0, 128) &&
+        isValidString(data.clientName, 0, 160) &&
+        isValidEmailList(data.portalUserEmails, 20) &&
+        data.category in ['document', 'compliance', 'invoice', 'task', 'communication', 'query'] &&
+        data.severity in ['info', 'warning', 'urgent', 'success'] &&
+        isValidString(data.title, 1, 180) &&
+        isValidString(data.body, 1, 600) &&
+        data.isRead is bool &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidStaffMember(data) {
+      return data.keys().hasAll([
+          'name', 'email', 'role', 'department', 'weeklyCapacityHours',
+          'canApprove', 'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'email', 'role', 'department', 'weeklyCapacityHours',
+          'canApprove', 'active', 'createdBy', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.name, 1, 120) &&
+        isValidString(data.email, 3, 160) &&
+        data.role in ['Partner', 'Manager', 'Senior CA', 'Article Assistant', 'Tax Executive', 'Audit Executive'] &&
+        data.department in ['GST', 'Direct Tax', 'Audit & Assurance', 'ROC & Corporate', 'Advisory', 'Practice Admin'] &&
+        data.weeklyCapacityHours is number && data.weeklyCapacityHours >= 0 && data.weeklyCapacityHours <= 100 &&
+        data.canApprove is bool &&
+        data.active is bool &&
+        isValidString(data.createdBy, 1, 128) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidPracticeTask(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'title', 'description', 'category', 'financialYear',
+          'priority', 'status', 'dueDate', 'assignees', 'assigneeEmails', 'checklist',
+          'attachments', 'dependsOnTaskIds', 'recurrence', 'requiresApproval', 'approvalStatus',
+          'approvedByName', 'approvedAt', 'approvalNote', 'estimatedHours', 'loggedHours',
+          'completedAt', 'linkedComplianceId', 'commentCount', 'createdBy', 'createdByName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'title', 'description', 'category', 'financialYear',
+          'priority', 'status', 'dueDate', 'assignees', 'assigneeEmails', 'checklist',
+          'attachments', 'dependsOnTaskIds', 'recurrence', 'requiresApproval', 'approvalStatus',
+          'approvedByName', 'approvedAt', 'approvalNote', 'estimatedHours', 'loggedHours',
+          'completedAt', 'linkedComplianceId', 'commentCount', 'createdBy', 'createdByName',
+          'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.clientId, 0, 128) &&
+        isValidString(data.clientName, 0, 160) &&
+        isValidString(data.title, 1, 200) &&
+        isValidString(data.description, 0, 2000) &&
+        data.category in ['GST', 'ITR', 'TDS', 'Audit', 'ROC', 'Advance Tax', 'Billing', 'Advisory', 'Internal'] &&
+        isValidString(data.financialYear, 4, 16) &&
+        data.priority in ['low', 'medium', 'high', 'urgent'] &&
+        data.status in ['todo', 'in_progress', 'pending_approval', 'approved', 'completed', 'blocked'] &&
+        isValidString(data.dueDate, 4, 32) &&
+        isValidMapList(data.assignees, 15) &&
+        isValidEmailList(data.assigneeEmails, 15) &&
+        isValidMapList(data.checklist, 30) &&
+        isValidMapList(data.attachments, 15) &&
+        isValidStringList(data.dependsOnTaskIds, 10, 128) &&
+        data.recurrence in ['none', 'weekly', 'monthly', 'quarterly', 'yearly'] &&
+        data.requiresApproval is bool &&
+        data.approvalStatus in ['not_required', 'pending', 'approved', 'changes_requested'] &&
+        isValidString(data.approvedByName, 0, 120) &&
+        isValidString(data.approvedAt, 0, 40) &&
+        isValidString(data.approvalNote, 0, 600) &&
+        data.estimatedHours is number && data.estimatedHours >= 0 && data.estimatedHours <= 1000 &&
+        data.loggedHours is number && data.loggedHours >= 0 && data.loggedHours <= 1000 &&
+        isValidString(data.completedAt, 0, 40) &&
+        isValidString(data.linkedComplianceId, 0, 128) &&
+        data.commentCount is number && data.commentCount >= 0 && data.commentCount <= 5000 &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidTaskComment(data) {
+      return data.keys().hasAll(['authorUid', 'authorName', 'body', 'createdAt']) &&
+        data.keys().hasOnly(['authorUid', 'authorName', 'body', 'createdAt']) &&
+        data.authorUid == request.auth.uid &&
+        isValidString(data.authorName, 1, 120) &&
+        isValidString(data.body, 1, 2000) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'portalUserEmails', 'action', 'category', 'description',
+          'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'portalUserEmails', 'action', 'category', 'description',
+          'actorUid', 'actorName', 'actorRole', 'createdAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidEmailList(data.portalUserEmails, 20) &&
+        isValidString(data.action, 1, 80) &&
+        data.category in ['client', 'document', 'request', 'compliance', 'invoice', 'query', 'share', 'communication', 'task'] &&
+        isValidString(data.description, 1, 600) &&
+        data.actorUid == request.auth.uid &&
+        isValidString(data.actorName, 1, 120) &&
+        data.actorRole in ['ca', 'client'] &&
+        data.createdAt is timestamp;
+    }
+
+    // =========================================================================
+    // COLLECTION MATCH BLOCKS
+    // =========================================================================
+
+    match /admins/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isFirmStaff());
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(userId) && isValidAdminUser(incoming()) &&
+        incoming().createdAt == request.time &&
+        isFirmOwnerOrAdmin();
+      allow update: if isVerifiedUser() && isValidId(userId) && isValidAdminUser(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'role', 'firmId', 'allowedClientIds', 'documentPermissions'
+        ]) &&
+        isFirmOwnerOrAdmin();
+      allow delete: if isVerifiedUser() && isValidId(userId) && isFirmOwnerOrAdmin() &&
+        (existing().role != 'owner' || isBootstrapAdmin());
+    }
+
+    match /users/{userId} {
+      allow get: if isVerifiedUser() && isValidId(userId) && (isOwner(userId) || isFirmStaff());
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(userId) && isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isFirmStaff() ||
+          (isOwner(userId) && incoming().role == 'client' && incoming().email == request.auth.token.email)
+        );
+      allow update: if isVerifiedUser() && isValidId(userId) && isValidUserProfile(incoming(), userId) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time && (
+          (isFirmStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'designation', 'role', 'requestedRole', 'updatedAt'])) ||
+          (isOwner(userId) && incoming().role == existing().role && incoming().email == existing().email &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'designation', 'requestedRole', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(userId) && isBootstrapAdmin();
+    }
+
+    match /clients/{clientId} {
+      allow get: if isVerifiedUser() && isValidId(clientId) && (isFirmStaff() || isClientMember(existing()));
+      allow list: if isFirmStaff() || isClientMember(existing());
+      allow create: if isVerifiedUser() && isValidId(clientId) && isValidClient(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff();
+      allow update: if isVerifiedUser() && isValidId(clientId) && isValidClient(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Firm Staff Full Profile Maintenance
+          (isFirmStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientCode', 'name', 'entityType', 'category', 'status', 'pan', 'tan', 'cin',
+            'otherRegistrations', 'gstRegistrations', 'primaryEmail', 'phone',
+            'whatsappNumber', 'whatsappOptIn', 'whatsappConsentDate', 'whatsappConsentSource', 'preferredLanguage',
+            'address', 'city', 'state', 'responsibleCaName', 'responsibleCaEmail', 'authorizedReps',
+            'portalUserEmails', 'portalUsers', 'fyRecords', 'notes', 'instructions', 'portalAccessToken', 'updatedAt'
+          ])) ||
+          // Action: Business Client Managing Team Portal Users or WhatsApp Consent
+          (isClientMember(existing()) && existing().status == 'active' &&
+            request.auth.token.email in incoming().portalUserEmails &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'portalUsers', 'portalUserEmails', 'whatsappOptIn', 'whatsappNumber',
+              'whatsappConsentDate', 'whatsappConsentSource', 'preferredLanguage', 'updatedAt'
+            ]))
+        );
+      allow delete: if isVerifiedUser() && isValidId(clientId) && isBootstrapAdmin();
+    }
+
+    match /requestTemplates/{templateId} {
+      allow get: if isVerifiedUser() && isValidId(templateId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(templateId) && isValidRequestTemplate(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff();
+      allow update: if isVerifiedUser() && isValidId(templateId) && isValidRequestTemplate(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'description', 'items', 'updatedAt']) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(templateId) && isFirmStaff() && existing().isSystem == false;
+    }
+
+    match /documentRequests/{requestId} {
+      allow get: if isVerifiedUser() && isValidId(requestId) && (isFirmStaff() || isClientMember(existing()));
+      allow list: if isFirmStaff() || isClientMember(existing());
+      allow create: if isVerifiedUser() && isValidId(requestId) && isValidDocumentRequest(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(requestId) && isValidDocumentRequest(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Firm Staff Review, Status, or Checklist Update
+          (isFirmStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientName', 'portalUserEmails', 'title', 'category', 'financialYear', 'month',
+            'dueDate', 'status', 'instructions', 'requiredItems', 'completenessScore', 'updatedAt'
+          ])) ||
+          // Action: Client Document Submission Progress Update (cannot self-approve)
+          (isClientMember(existing()) && existing().status != 'approved' &&
+            incoming().status in ['pending', 'partial', 'submitted'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['requiredItems', 'status', 'completenessScore', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(requestId) && isFirmStaff();
+    }
+
+    match /documents/{documentId} {
+      allow get: if isVerifiedUser() && isValidId(documentId) && (isFirmStaff() || isClientMember(existing()));
+      allow list: if isFirmStaff() || isClientMember(existing());
+      allow create: if isVerifiedUser() && isValidId(documentId) && isValidClientDocument(incoming()) &&
+        incoming().uploadedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        clientExists(incoming().clientId) && (
+          isFirmStaff() ||
+          (isClientMember(incoming()) && incoming().direction == 'client_upload' && incoming().status == 'pending' &&
+            request.auth.token.email in get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.portalUserEmails)
+        );
+      allow update: if isVerifiedUser() && isValidId(documentId) && isValidClientDocument(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().uploadedBy == existing().uploadedBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Firm Staff Approval, Rejection, Version, Access Level, or AI Analysis Update
+          (isFirmStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'clientName', 'portalUserEmails', 'fileName', 'originalName', 'mimeType', 'fileSize',
+            'storagePath', 'sha256', 'category', 'documentType', 'financialYear', 'month',
+            'status', 'reviewerNote', 'version', 'versionHistory', 'aiAnalysis', 'accessLevel', 'updatedAt'
+          ])) ||
+          // Action: Client Re-upload / New Version (forces status back to pending)
+          (isClientMember(existing()) && existing().direction == 'client_upload' &&
+            existing().status != 'approved' && incoming().status == 'pending' &&
+            incoming().version >= existing().version &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'fileName', 'originalName', 'mimeType', 'fileSize', 'storagePath', 'sha256',
+              'category', 'documentType', 'status', 'version', 'versionHistory', 'aiAnalysis', 'updatedAt'
+            ]))
+        );
+      allow delete: if isVerifiedUser() && isValidId(documentId) && isFirmStaff();
+    }
+
+    match /complianceItems/{itemId} {
+      allow get: if isVerifiedUser() && isValidId(itemId) && (isFirmStaff() || isClientMember(existing()));
+      allow list: if isFirmStaff() || isClientMember(existing());
+      allow create: if isVerifiedUser() && isValidId(itemId) && isValidComplianceItem(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(itemId) && isValidComplianceItem(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'clientName', 'portalUserEmails', 'financialYear', 'period', 'complianceType',
+          'returnSubType', 'customTypeName', 'title', 'dueDate', 'originalDueDate', 'holidayAdjusted',
+          'recurrence', 'officialCircularRef', 'linkedTaskId', 'notes',
+          'status', 'acknowledgementNo', 'filedDate', 'assignedTo', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(itemId) && isFirmStaff();
+    }
+
+    match /complianceConfigs/{configId} {
+      allow get: if isVerifiedUser() && isValidId(configId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(configId) && isValidComplianceConfig(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff();
+      allow update: if isVerifiedUser() && isValidId(configId) && isValidComplianceConfig(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'category', 'returnSubType', 'frequency', 'dueDay', 'dueMonth',
+          'holidayDate', 'holidayScope', 'shiftOnHoliday', 'officialSourceRef',
+          'lastVerifiedDate', 'description', 'active', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(configId) && isFirmStaff();
+    }
+
+    match /invoices/{invoiceId} {
+      allow get: if isVerifiedUser() && isValidId(invoiceId) && (isFirmStaff() || isClientMember(existing()));
+      allow list: if isFirmStaff() || isClientMember(existing());
+      allow create: if isVerifiedUser() && isValidId(invoiceId) && isValidInvoice(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(invoiceId) && isValidInvoice(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'clientName', 'portalUserEmails', 'invoiceNumber', 'financialYear', 'issueDate',
+          'dueDate', 'serviceDescription', 'lineItems', 'gstEnabled', 'gstRate', 'gstType',
+          'cgstAmount', 'sgstAmount', 'igstAmount', 'clientGstin', 'placeOfSupply',
+          'billingCycle', 'feeStructureId', 'subtotal', 'gstAmount', 'totalAmount',
+          'creditAdjusted', 'paidAmount', 'payments', 'reminderCount', 'lastReminderAt',
+          'notes', 'status', 'paymentMethod', 'paidDate', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(invoiceId) && isFirmStaff();
+    }
+
+    match /feeStructures/{structureId} {
+      allow get: if isVerifiedUser() && isValidId(structureId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(structureId) && isValidFeeStructure(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(structureId) && isValidFeeStructure(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'clientName', 'title', 'serviceCategory', 'billingCycle', 'baseFee',
+          'gstEnabled', 'gstRate', 'gstType', 'sacCode', 'nextBillingDate',
+          'autoGenerateReminder', 'active', 'notes', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(structureId) && isFirmStaff();
+    }
+
+    match /creditNotes/{creditNoteId} {
+      allow get: if isVerifiedUser() && isValidId(creditNoteId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(creditNoteId) && isValidCreditNote(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(creditNoteId) && isValidCreditNote(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['reason', 'status', 'updatedAt']) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(creditNoteId) && isFirmOwnerOrAdmin();
+    }
+
+    match /firmSettings/{firmId} {
+      allow get: if isVerifiedUser() && isValidId(firmId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(firmId) && isValidFirmSettings(incoming(), firmId) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isFirmOwnerOrAdmin();
+      allow update: if isVerifiedUser() && isValidId(firmId) && isValidFirmSettings(incoming(), firmId) &&
+        incoming().firmId == existing().firmId &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        isFirmOwnerOrAdmin();
+      allow delete: if false;
+    }
+
+    match /securityAuditLogs/{logId} {
+      allow get: if isVerifiedUser() && isValidId(logId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(logId) && isValidSecurityAuditLog(incoming()) &&
+        incoming().createdAt == request.time &&
+        isFirmStaff();
+      allow update, delete: if false;
+    }
+
+    match /loginSessions/{sessionId} {
+      allow get: if isVerifiedUser() && isValidId(sessionId) && (
+        existing().uid == request.auth.uid || isFirmOwnerOrAdmin()
+      );
+      allow list: if isVerifiedUser() && (
+        existing().uid == request.auth.uid || isFirmOwnerOrAdmin()
+      );
+      allow create: if isVerifiedUser() && isValidId(sessionId) && isValidLoginSession(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().email == request.auth.token.email &&
+        incoming().loginAt == request.time &&
+        incoming().lastActiveAt == request.time;
+      allow update: if isVerifiedUser() && isValidId(sessionId) && isValidLoginSession(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().loginAt == existing().loginAt &&
+        incoming().lastActiveAt == request.time && (
+          (existing().uid == request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'twoFactorVerified', 'lastActiveAt', 'revokedAt'])) ||
+          (isFirmOwnerOrAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'lastActiveAt', 'revokedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /queries/{queryId} {
+      allow get: if isVerifiedUser() && isValidId(queryId) && (isFirmStaff() || isClientMember(existing()));
+      allow list: if isFirmStaff() || isClientMember(existing());
+      allow create: if isVerifiedUser() && isValidId(queryId) && isValidClientQuery(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        clientExists(incoming().clientId) && (
+          isFirmStaff() ||
+          (isClientMember(incoming()) && incoming().createdByRole == 'client' && incoming().status == 'open' &&
+            request.auth.token.email in get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.portalUserEmails)
+        );
+      allow update: if isVerifiedUser() && isValidId(queryId) && isValidClientQuery(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isFirmStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
+            'status', 'priority', 'lastMessagePreview', 'messageCount', 'updatedAt'
+          ])) ||
+          (isClientMember(existing()) && existing().status != 'resolved' &&
+            incoming().status == existing().status &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'messageCount', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(queryId) && isFirmStaff();
+
+      // Master Gate Subcollection: Query Messages
+      match /messages/{messageId} {
+        allow get: if isVerifiedUser() && isValidId(queryId) && isValidId(messageId) && (
+          isFirmStaff() ||
+          isClientMember(get(/databases/$(database)/documents/queries/$(queryId)).data)
+        );
+        allow list: if isVerifiedUser() && isValidId(queryId) && (
+          isFirmStaff() ||
+          isClientMember(get(/databases/$(database)/documents/queries/$(queryId)).data)
+        );
+        allow create: if isVerifiedUser() && isValidId(queryId) && isValidId(messageId) &&
+          isValidQueryMessage(incoming()) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/queries/$(queryId)) && (
+            isFirmStaff() ||
+            (isClientMember(get(/databases/$(database)/documents/queries/$(queryId)).data) &&
+              get(/databases/$(database)/documents/queries/$(queryId)).data.status != 'resolved' &&
+              incoming().senderRole == 'client')
+          );
+        allow update, delete: if false;
+      }
+    }
+
+    match /communicationTemplates/{templateId} {
+      allow get: if isVerifiedUser() && isValidId(templateId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(templateId) && isValidCommunicationTemplate(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff();
+      allow update: if isVerifiedUser() && isValidId(templateId) && isValidCommunicationTemplate(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'eventType', 'channel', 'metaTemplateName', 'metaApprovalStatus',
+          'subjectEn', 'bodyEn', 'bodyHi', 'bodyGu', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(templateId) && isFirmStaff() && existing().isSystem == false;
+    }
+
+    match /communicationLogs/{logId} {
+      allow get: if isVerifiedUser() && isValidId(logId) && (isFirmStaff() || isClientMember(existing()));
+      allow list: if isFirmStaff() || isClientMember(existing());
+      allow create: if isVerifiedUser() && isValidId(logId) && isValidCommunicationLog(incoming()) &&
+        incoming().sentByUid == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(logId) && isValidCommunicationLog(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().sentByUid == existing().sentByUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'deliveryStatus', 'clientResponse', 'errorMessage', 'providerMessageId', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(logId) && isBootstrapAdmin();
+    }
+
+    match /notifications/{notificationId} {
+      allow get: if isVerifiedUser() && isValidId(notificationId) && (
+        isFirmStaff() ||
+        (existing().recipientScope == 'client' && isClientMember(existing()))
+      );
+      allow list: if isFirmStaff() || (existing().recipientScope == 'client' && isClientMember(existing()));
+      allow create: if isVerifiedUser() && isValidId(notificationId) && isValidNotification(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        (isFirmStaff() || (
+          incoming().recipientScope == 'firm' &&
+          incoming().clientId != '' &&
+          clientExists(incoming().clientId) &&
+          request.auth.token.email in get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.portalUserEmails
+        ));
+      allow update: if isVerifiedUser() && isValidId(notificationId) && isValidNotification(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          (isFirmStaff() && incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt'])) ||
+          (existing().recipientScope == 'client' && isClientMember(existing()) &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['isRead', 'updatedAt']))
+        );
+      allow delete: if isVerifiedUser() && isValidId(notificationId) && isFirmStaff();
+    }
+
+    match /staffMembers/{staffId} {
+      allow get: if isVerifiedUser() && isValidId(staffId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(staffId) && isValidStaffMember(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff();
+      allow update: if isVerifiedUser() && isValidId(staffId) && isValidStaffMember(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'email', 'role', 'department', 'weeklyCapacityHours', 'canApprove', 'active', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(staffId) && isFirmStaff();
+    }
+
+    match /tasks/{taskId} {
+      allow get: if isVerifiedUser() && isValidId(taskId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(taskId) && isValidPracticeTask(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        (incoming().clientId == '' || clientExists(incoming().clientId));
+      allow update: if isVerifiedUser() && isValidId(taskId) && isValidPracticeTask(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'clientId', 'clientName', 'title', 'description', 'category', 'financialYear',
+          'priority', 'status', 'dueDate', 'assignees', 'assigneeEmails', 'checklist',
+          'attachments', 'dependsOnTaskIds', 'recurrence', 'requiresApproval', 'approvalStatus',
+          'approvedByName', 'approvedAt', 'approvalNote', 'estimatedHours', 'loggedHours',
+          'completedAt', 'linkedComplianceId', 'commentCount', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(taskId) && isFirmStaff();
+
+      // Master Gate Subcollection: Task Comments
+      match /comments/{commentId} {
+        allow get: if isVerifiedUser() && isValidId(taskId) && isValidId(commentId) &&
+          isFirmStaff() && exists(/databases/$(database)/documents/tasks/$(taskId));
+        allow list: if isVerifiedUser() && isValidId(taskId) &&
+          isFirmStaff() && exists(/databases/$(database)/documents/tasks/$(taskId));
+        allow create: if isVerifiedUser() && isValidId(taskId) && isValidId(commentId) &&
+          isValidTaskComment(incoming()) &&
+          incoming().createdAt == request.time &&
+          isFirmStaff() &&
+          exists(/databases/$(database)/documents/tasks/$(taskId));
+        allow update, delete: if false;
+      }
+    }
+
+    match /activityLogs/{logId} {
+      allow get: if isVerifiedUser() && isValidId(logId) && (isFirmStaff() || isClientMember(existing()));
+      allow list: if isFirmStaff() || isClientMember(existing());
+      allow create: if isVerifiedUser() && isValidId(logId) && isValidActivityLog(incoming()) &&
+        incoming().createdAt == request.time &&
+        clientExists(incoming().clientId) && (
+          isFirmStaff() ||
+          (isClientMember(incoming()) && incoming().actorRole == 'client' &&
+            request.auth.token.email in get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.portalUserEmails)
+        );
+      allow update, delete: if false;
+    }
+  }
+}

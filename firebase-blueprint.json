@@ -1,0 +1,725 @@
+{
+  "entities": {
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted firm owner, admin, CA, manager, and employee role & permission registry for RBAC and tenant isolation",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "name": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "admin", "ca", "manager", "employee"] },
+        "firmId": { "type": "string", "maxLength": 64 },
+        "allowedClientIds": { "type": "array", "description": "Up to 100 client IDs; empty means unrestricted firm access" },
+        "documentPermissions": { "type": "object", "description": "Document-level capabilities map" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["email", "name", "role", "createdAt"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile isolated by owner UID or firm staff, including requested account type for admin approval",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "enum": ["owner", "admin", "ca", "manager", "employee", "client"] },
+        "requestedRole": { "type": "string", "enum": ["client", "ca"] },
+        "designation": { "type": "string", "maxLength": 100 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "displayName", "role", "designation", "createdAt", "updatedAt"]
+    },
+    "Client": {
+      "title": "Client",
+      "description": "CA firm client profile with statutory registrations, multiple GSTINs, authorized representatives, portal users, WhatsApp consent, and FY records",
+      "type": "object",
+      "properties": {
+        "clientCode": { "type": "string", "maxLength": 32 },
+        "name": { "type": "string", "maxLength": 160 },
+        "entityType": { "type": "string", "enum": ["Individual", "Proprietorship", "Partnership", "LLP", "Company"] },
+        "category": { "type": "string", "enum": ["Individual", "Business", "Company", "Startup", "NRI", "Trust", "HUF"] },
+        "status": { "type": "string", "enum": ["active", "archived"] },
+        "pan": { "type": "string", "maxLength": 20 },
+        "tan": { "type": "string", "maxLength": 20 },
+        "cin": { "type": "string", "maxLength": 32 },
+        "otherRegistrations": { "type": "string", "maxLength": 300 },
+        "gstRegistrations": { "type": "array", "description": "Up to 20 GST registration maps" },
+        "primaryEmail": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "whatsappNumber": { "type": "string", "maxLength": 32 },
+        "whatsappOptIn": { "type": "boolean" },
+        "whatsappConsentDate": { "type": "string", "maxLength": 32 },
+        "whatsappConsentSource": { "type": "string", "maxLength": 120 },
+        "preferredLanguage": { "type": "string", "enum": ["en", "hi", "gu"] },
+        "address": { "type": "string", "maxLength": 400 },
+        "city": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "responsibleCaName": { "type": "string", "maxLength": 120 },
+        "responsibleCaEmail": { "type": "string", "maxLength": 160 },
+        "authorizedReps": { "type": "array", "description": "Up to 15 authorized representative maps" },
+        "portalUserEmails": { "type": "array", "description": "Up to 20 normalized lowercase email strings for client portal RBAC" },
+        "portalUsers": { "type": "array", "description": "Up to 20 portal user maps for multi-user business access" },
+        "fyRecords": { "type": "array", "description": "Up to 10 financial-year compliance summary maps" },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "instructions": { "type": "string", "maxLength": 2000 },
+        "portalAccessToken": { "type": "string", "maxLength": 128 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientCode", "name", "entityType", "category", "status", "pan", "tan", "cin",
+        "otherRegistrations", "gstRegistrations", "primaryEmail", "phone", "address", "city",
+        "state", "responsibleCaName", "responsibleCaEmail", "authorizedReps", "portalUserEmails",
+        "portalUsers", "fyRecords", "notes", "instructions", "portalAccessToken", "createdBy",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "RequestTemplate": {
+      "title": "RequestTemplate",
+      "description": "Predefined and custom document request templates for GST, ITR, TDS, Audit, ROC, and Custom workflows",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "enum": ["GST", "ITR", "TDS", "Audit", "ROC", "Custom"] },
+        "description": { "type": "string", "maxLength": 600 },
+        "isSystem": { "type": "boolean" },
+        "items": { "type": "array", "description": "Up to 30 checklist item maps" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["name", "category", "description", "isSystem", "items", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DocumentRequest": {
+      "title": "DocumentRequest",
+      "description": "Client document collection request tied to an FY and period with checklist tracking",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "portalUserEmails": { "type": "array", "description": "Up to 20 authorized client emails" },
+        "title": { "type": "string", "maxLength": 180 },
+        "category": { "type": "string", "enum": ["GST", "ITR", "TDS", "Audit", "ROC", "Custom"] },
+        "templateId": { "type": "string", "maxLength": 128 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "month": { "type": "string", "maxLength": 32 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "partial", "submitted", "in_review", "approved", "rejected"] },
+        "instructions": { "type": "string", "maxLength": 2000 },
+        "requiredItems": { "type": "array", "description": "Up to 30 checklist item status maps" },
+        "completenessScore": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "portalUserEmails", "title", "category", "templateId",
+        "financialYear", "month", "dueDate", "status", "instructions", "requiredItems",
+        "completenessScore", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "ClientDocument": {
+      "title": "ClientDocument",
+      "description": "Uploaded client document or CA-generated report with version history and AI OCR metadata",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "portalUserEmails": { "type": "array", "description": "Up to 20 authorized client emails" },
+        "requestId": { "type": "string", "maxLength": 128 },
+        "requestItemId": { "type": "string", "maxLength": 128 },
+        "fileName": { "type": "string", "maxLength": 260 },
+        "originalName": { "type": "string", "maxLength": 260 },
+        "mimeType": { "type": "string", "maxLength": 120 },
+        "fileSize": { "type": "number" },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "sha256": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 64 },
+        "documentType": { "type": "string", "maxLength": 100 },
+        "direction": { "type": "string", "enum": ["client_upload", "firm_report"] },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "month": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "additional_requested"] },
+        "reviewerNote": { "type": "string", "maxLength": 1000 },
+        "version": { "type": "number" },
+        "versionHistory": { "type": "array", "description": "Up to 20 version snapshot maps" },
+        "aiAnalysis": { "type": "object", "description": "Structured AI OCR and validation output map" },
+        "accessLevel": { "type": "string", "enum": ["all_staff", "managers_only", "owner_only"] },
+        "uploadedBy": { "type": "string", "maxLength": 128 },
+        "uploadedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "portalUserEmails", "requestId", "requestItemId", "fileName",
+        "originalName", "mimeType", "fileSize", "storagePath", "sha256", "category", "documentType",
+        "direction", "financialYear", "month", "status", "reviewerNote", "version", "versionHistory",
+        "aiAnalysis", "uploadedBy", "uploadedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "ComplianceItem": {
+      "title": "ComplianceItem",
+      "description": "Statutory compliance deadline, GST return sub-type, recurrence rule, holiday adjustment, and filing status",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "portalUserEmails": { "type": "array", "description": "Up to 20 authorized client emails" },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "period": { "type": "string", "maxLength": 32 },
+        "complianceType": { "type": "string", "enum": ["GST", "ITR", "TDS", "Audit", "ROC", "Advance Tax", "Custom"] },
+        "returnSubType": { "type": "string", "maxLength": 64 },
+        "customTypeName": { "type": "string", "maxLength": 80 },
+        "title": { "type": "string", "maxLength": 180 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "originalDueDate": { "type": "string", "maxLength": 32 },
+        "holidayAdjusted": { "type": "boolean" },
+        "recurrence": { "type": "string", "enum": ["none", "monthly", "quarterly", "half_yearly", "yearly"] },
+        "officialCircularRef": { "type": "string", "maxLength": 160 },
+        "linkedTaskId": { "type": "string", "maxLength": 128 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["upcoming", "in_progress", "pending_docs", "filed", "overdue"] },
+        "acknowledgementNo": { "type": "string", "maxLength": 80 },
+        "filedDate": { "type": "string", "maxLength": 32 },
+        "assignedTo": { "type": "string", "maxLength": 120 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "portalUserEmails", "financialYear", "period", "complianceType",
+        "title", "dueDate", "status", "acknowledgementNo", "filedDate", "assignedTo", "createdBy",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "ComplianceConfig": {
+      "title": "ComplianceConfig",
+      "description": "Configurable statutory due-date rules with official circular references, firm holidays, and custom compliance types",
+      "type": "object",
+      "properties": {
+        "configType": { "type": "string", "enum": ["due_date_rule", "holiday", "custom_type"] },
+        "name": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 64 },
+        "returnSubType": { "type": "string", "maxLength": 64 },
+        "frequency": { "type": "string", "enum": ["none", "monthly", "quarterly", "half_yearly", "yearly"] },
+        "dueDay": { "type": "number" },
+        "dueMonth": { "type": "number" },
+        "holidayDate": { "type": "string", "maxLength": 32 },
+        "holidayScope": { "type": "string", "maxLength": 64 },
+        "shiftOnHoliday": { "type": "boolean" },
+        "officialSourceRef": { "type": "string", "maxLength": 240 },
+        "lastVerifiedDate": { "type": "string", "maxLength": 32 },
+        "description": { "type": "string", "maxLength": 600 },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "configType", "name", "category", "active", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "Invoice": {
+      "title": "Invoice",
+      "description": "GST-enabled professional fee invoice with line items, partial payments, credit note adjustments, and recurring cycle metadata",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "portalUserEmails": { "type": "array", "description": "Up to 20 authorized client emails" },
+        "invoiceNumber": { "type": "string", "maxLength": 48 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "issueDate": { "type": "string", "maxLength": 32 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "serviceDescription": { "type": "string", "maxLength": 400 },
+        "lineItems": { "type": "array", "description": "Up to 20 invoice line item maps" },
+        "gstEnabled": { "type": "boolean" },
+        "gstRate": { "type": "number" },
+        "gstType": { "type": "string", "enum": ["CGST_SGST", "IGST", "EXEMPT"] },
+        "cgstAmount": { "type": "number" },
+        "sgstAmount": { "type": "number" },
+        "igstAmount": { "type": "number" },
+        "clientGstin": { "type": "string", "maxLength": 24 },
+        "placeOfSupply": { "type": "string", "maxLength": 80 },
+        "billingCycle": { "type": "string", "enum": ["one_time", "monthly", "quarterly", "yearly"] },
+        "feeStructureId": { "type": "string", "maxLength": 128 },
+        "subtotal": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "creditAdjusted": { "type": "number" },
+        "paidAmount": { "type": "number" },
+        "payments": { "type": "array", "description": "Up to 20 recorded payment maps" },
+        "reminderCount": { "type": "number" },
+        "lastReminderAt": { "type": "string", "maxLength": 40 },
+        "notes": { "type": "string", "maxLength": 600 },
+        "status": { "type": "string", "enum": ["draft", "unpaid", "partially_paid", "paid", "overdue"] },
+        "paymentMethod": { "type": "string", "maxLength": 64 },
+        "paidDate": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "portalUserEmails", "invoiceNumber", "financialYear",
+        "issueDate", "dueDate", "serviceDescription", "subtotal", "gstAmount", "totalAmount",
+        "paidAmount", "status", "paymentMethod", "paidDate", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "ClientFeeStructure": {
+      "title": "ClientFeeStructure",
+      "description": "Custom retainer and recurring monthly/quarterly fee structure per client",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 160 },
+        "serviceCategory": { "type": "string", "enum": ["GST", "ITR", "TDS", "Audit", "ROC", "Retainer", "Advisory"] },
+        "billingCycle": { "type": "string", "enum": ["one_time", "monthly", "quarterly", "yearly"] },
+        "baseFee": { "type": "number" },
+        "gstEnabled": { "type": "boolean" },
+        "gstRate": { "type": "number" },
+        "gstType": { "type": "string", "enum": ["CGST_SGST", "IGST", "EXEMPT"] },
+        "sacCode": { "type": "string", "maxLength": 20 },
+        "nextBillingDate": { "type": "string", "maxLength": 32 },
+        "autoGenerateReminder": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "notes": { "type": "string", "maxLength": 600 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "title", "serviceCategory", "billingCycle", "baseFee",
+        "gstEnabled", "gstRate", "gstType", "sacCode", "nextBillingDate", "autoGenerateReminder",
+        "active", "notes", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "CreditNote": {
+      "title": "CreditNote",
+      "description": "Credit note and fee adjustment issued against a client invoice",
+      "type": "object",
+      "properties": {
+        "creditNoteNumber": { "type": "string", "maxLength": 48 },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "invoiceId": { "type": "string", "maxLength": 128 },
+        "invoiceNumber": { "type": "string", "maxLength": 48 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "issueDate": { "type": "string", "maxLength": 32 },
+        "reason": { "type": "string", "maxLength": 400 },
+        "baseAmount": { "type": "number" },
+        "gstAmount": { "type": "number" },
+        "totalCredit": { "type": "number" },
+        "status": { "type": "string", "enum": ["issued", "applied", "cancelled"] },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "creditNoteNumber", "clientId", "clientName", "invoiceId", "invoiceNumber",
+        "financialYear", "issueDate", "reason", "baseAmount", "gstAmount", "totalCredit",
+        "status", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "FirmSettings": {
+      "title": "FirmSettings",
+      "description": "CA firm tenant isolation, GST billing profile, security policy, data retention, and backup schedule",
+      "type": "object",
+      "properties": {
+        "firmId": { "type": "string", "maxLength": 64 },
+        "firmName": { "type": "string", "maxLength": 160 },
+        "firmGstin": { "type": "string", "maxLength": 24 },
+        "firmPan": { "type": "string", "maxLength": 20 },
+        "firmAddress": { "type": "string", "maxLength": 400 },
+        "firmCity": { "type": "string", "maxLength": 80 },
+        "firmState": { "type": "string", "maxLength": 80 },
+        "firmEmail": { "type": "string", "maxLength": 160 },
+        "firmPhone": { "type": "string", "maxLength": 32 },
+        "bankDetails": { "type": "string", "maxLength": 400 },
+        "invoicePrefix": { "type": "string", "maxLength": 24 },
+        "defaultGstRate": { "type": "number" },
+        "require2faForStaff": { "type": "boolean" },
+        "sessionTimeoutMinutes": { "type": "number" },
+        "dataRetentionYears": { "type": "number" },
+        "autoDeleteArchivedAfterDays": { "type": "number" },
+        "backupFrequency": { "type": "string", "enum": ["daily", "weekly", "manual"] },
+        "lastBackupAt": { "type": "string", "maxLength": 40 },
+        "encryptionMode": { "type": "string", "maxLength": 80 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "firmId", "firmName", "firmGstin", "firmPan", "firmAddress", "firmCity", "firmState",
+        "firmEmail", "firmPhone", "bankDetails", "invoicePrefix", "defaultGstRate",
+        "require2faForStaff", "sessionTimeoutMinutes", "dataRetentionYears",
+        "autoDeleteArchivedAfterDays", "backupFrequency", "lastBackupAt", "encryptionMode",
+        "updatedBy", "updatedAt"
+      ]
+    },
+    "SecurityAuditLog": {
+      "title": "SecurityAuditLog",
+      "description": "Immutable security and governance audit trail for privileged firm actions",
+      "type": "object",
+      "properties": {
+        "firmId": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "enum": ["auth", "rbac", "billing", "document", "client", "security", "backup", "export"] },
+        "action": { "type": "string", "maxLength": 100 },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"] },
+        "targetType": { "type": "string", "maxLength": 64 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "description": { "type": "string", "maxLength": 600 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 160 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "firmId", "category", "action", "severity", "targetType", "targetId",
+        "description", "actorUid", "actorEmail", "actorName", "actorRole", "createdAt"
+      ]
+    },
+    "LoginSession": {
+      "title": "LoginSession",
+      "description": "User login activity history and active session tracking with remote revocation",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "role": { "type": "string", "maxLength": 40 },
+        "firmId": { "type": "string", "maxLength": 64 },
+        "deviceLabel": { "type": "string", "maxLength": 120 },
+        "browser": { "type": "string", "maxLength": 120 },
+        "twoFactorVerified": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["active", "revoked", "signed_out"] },
+        "loginAt": { "type": "string", "format": "date-time" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "revokedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": [
+        "uid", "email", "displayName", "role", "firmId", "deviceLabel", "browser",
+        "twoFactorVerified", "status", "loginAt", "lastActiveAt", "revokedAt"
+      ]
+    },
+    "ClientQuery": {
+      "title": "ClientQuery",
+      "description": "Threaded support and advisory query between a client and CA firm",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "portalUserEmails": { "type": "array", "description": "Up to 20 authorized client emails" },
+        "subject": { "type": "string", "maxLength": 200 },
+        "category": { "type": "string", "enum": ["GST", "ITR", "TDS", "Audit", "ROC", "Billing", "General"] },
+        "priority": { "type": "string", "enum": ["low", "normal", "high"] },
+        "status": { "type": "string", "enum": ["open", "in_progress", "resolved"] },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdByRole": { "type": "string", "enum": ["ca", "client"] },
+        "lastMessagePreview": { "type": "string", "maxLength": 300 },
+        "messageCount": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "portalUserEmails", "subject", "category", "priority", "status",
+        "financialYear", "createdBy", "createdByName", "createdByRole", "lastMessagePreview",
+        "messageCount", "createdAt", "updatedAt"
+      ]
+    },
+    "QueryMessage": {
+      "title": "QueryMessage",
+      "description": "Individual message inside a ClientQuery subcollection",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 120 },
+        "senderRole": { "type": "string", "enum": ["ca", "client"] },
+        "body": { "type": "string", "maxLength": 3000 },
+        "attachmentName": { "type": "string", "maxLength": 260 },
+        "attachmentStoragePath": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["senderUid", "senderName", "senderRole", "body", "attachmentName", "attachmentStoragePath", "createdAt"]
+    },
+    "CommunicationTemplate": {
+      "title": "CommunicationTemplate",
+      "description": "Approved multilingual WhatsApp, Email, and In-App communication template in English, Hindi, and Gujarati",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "eventType": { "type": "string", "enum": ["document_request", "document_reminder", "document_rejected", "filing_completed", "payment_reminder", "advance_tax_reminder", "custom"] },
+        "channel": { "type": "string", "enum": ["whatsapp", "email", "in_app", "all"] },
+        "metaTemplateName": { "type": "string", "maxLength": 100 },
+        "metaApprovalStatus": { "type": "string", "enum": ["approved", "pending_review", "local_custom"] },
+        "subjectEn": { "type": "string", "maxLength": 200 },
+        "bodyEn": { "type": "string", "maxLength": 2000 },
+        "bodyHi": { "type": "string", "maxLength": 2000 },
+        "bodyGu": { "type": "string", "maxLength": 2000 },
+        "isSystem": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "eventType", "channel", "metaTemplateName", "metaApprovalStatus",
+        "subjectEn", "bodyEn", "bodyHi", "bodyGu", "isSystem", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "CommunicationLog": {
+      "title": "CommunicationLog",
+      "description": "Audit log of WhatsApp, Email, and In-App messages sent to clients with consent check and delivery/response status",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "portalUserEmails": { "type": "array", "description": "Up to 20 authorized client emails" },
+        "channel": { "type": "string", "enum": ["whatsapp", "email", "in_app"] },
+        "eventType": { "type": "string", "enum": ["document_request", "document_reminder", "document_rejected", "filing_completed", "payment_reminder", "advance_tax_reminder", "custom"] },
+        "language": { "type": "string", "enum": ["en", "hi", "gu"] },
+        "templateId": { "type": "string", "maxLength": 128 },
+        "templateName": { "type": "string", "maxLength": 160 },
+        "campaignId": { "type": "string", "maxLength": 128 },
+        "recipient": { "type": "string", "maxLength": 160 },
+        "subject": { "type": "string", "maxLength": 200 },
+        "messageBody": { "type": "string", "maxLength": 2500 },
+        "consentVerified": { "type": "boolean" },
+        "providerMode": { "type": "string", "enum": ["whatsapp_cloud_api", "resend_email", "in_app_native", "sandbox_preview"] },
+        "providerMessageId": { "type": "string", "maxLength": 160 },
+        "deliveryStatus": { "type": "string", "enum": ["queued", "sent", "delivered", "read", "replied", "failed", "consent_skipped"] },
+        "clientResponse": { "type": "string", "maxLength": 1000 },
+        "errorMessage": { "type": "string", "maxLength": 400 },
+        "sentByUid": { "type": "string", "maxLength": 128 },
+        "sentByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "portalUserEmails", "channel", "eventType", "language",
+        "templateId", "templateName", "campaignId", "recipient", "subject", "messageBody",
+        "consentVerified", "providerMode", "providerMessageId", "deliveryStatus",
+        "clientResponse", "errorMessage", "sentByUid", "sentByName", "createdAt", "updatedAt"
+      ]
+    },
+    "Notification": {
+      "title": "Notification",
+      "description": "In-app notification feed for CA firm staff and client portal users",
+      "type": "object",
+      "properties": {
+        "recipientScope": { "type": "string", "enum": ["firm", "client"] },
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "portalUserEmails": { "type": "array", "description": "Up to 20 authorized client emails" },
+        "category": { "type": "string", "enum": ["document", "compliance", "invoice", "task", "communication", "query"] },
+        "severity": { "type": "string", "enum": ["info", "warning", "urgent", "success"] },
+        "title": { "type": "string", "maxLength": 180 },
+        "body": { "type": "string", "maxLength": 600 },
+        "isRead": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "recipientScope", "clientId", "clientName", "portalUserEmails", "category",
+        "severity", "title", "body", "isRead", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "StaffMember": {
+      "title": "StaffMember",
+      "description": "CA firm team member roster for task assignments, manager approvals, and workload tracking",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["Partner", "Manager", "Senior CA", "Article Assistant", "Tax Executive", "Audit Executive"] },
+        "department": { "type": "string", "enum": ["GST", "Direct Tax", "Audit & Assurance", "ROC & Corporate", "Advisory", "Practice Admin"] },
+        "weeklyCapacityHours": { "type": "number" },
+        "canApprove": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "email", "role", "department", "weeklyCapacityHours",
+        "canApprove", "active", "createdBy", "createdAt", "updatedAt"
+      ]
+    },
+    "PracticeTask": {
+      "title": "PracticeTask",
+      "description": "Client or internal CA firm task with multi-member assignees, checklists, attachments, dependencies, recurrence, and manager approval",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "title": { "type": "string", "maxLength": 200 },
+        "description": { "type": "string", "maxLength": 2000 },
+        "category": { "type": "string", "enum": ["GST", "ITR", "TDS", "Audit", "ROC", "Advance Tax", "Billing", "Advisory", "Internal"] },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "priority": { "type": "string", "enum": ["low", "medium", "high", "urgent"] },
+        "status": { "type": "string", "enum": ["todo", "in_progress", "pending_approval", "approved", "completed", "blocked"] },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "assignees": { "type": "array", "description": "Up to 15 assigned staff member maps" },
+        "assigneeEmails": { "type": "array", "description": "Up to 15 assigned staff email strings" },
+        "checklist": { "type": "array", "description": "Up to 30 checklist item maps" },
+        "attachments": { "type": "array", "description": "Up to 15 attached file metadata maps" },
+        "dependsOnTaskIds": { "type": "array", "description": "Up to 10 prerequisite task ID strings" },
+        "recurrence": { "type": "string", "enum": ["none", "weekly", "monthly", "quarterly", "yearly"] },
+        "requiresApproval": { "type": "boolean" },
+        "approvalStatus": { "type": "string", "enum": ["not_required", "pending", "approved", "changes_requested"] },
+        "approvedByName": { "type": "string", "maxLength": 120 },
+        "approvedAt": { "type": "string", "maxLength": 40 },
+        "approvalNote": { "type": "string", "maxLength": 600 },
+        "estimatedHours": { "type": "number" },
+        "loggedHours": { "type": "number" },
+        "completedAt": { "type": "string", "maxLength": 40 },
+        "linkedComplianceId": { "type": "string", "maxLength": 128 },
+        "commentCount": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "title", "description", "category", "financialYear",
+        "priority", "status", "dueDate", "assignees", "assigneeEmails", "checklist",
+        "attachments", "dependsOnTaskIds", "recurrence", "requiresApproval", "approvalStatus",
+        "approvedByName", "approvedAt", "approvalNote", "estimatedHours", "loggedHours",
+        "completedAt", "linkedComplianceId", "commentCount", "createdBy", "createdByName",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "TaskComment": {
+      "title": "TaskComment",
+      "description": "Comment inside a PracticeTask subcollection gated by parent task existence",
+      "type": "object",
+      "properties": {
+        "authorUid": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["authorUid", "authorName", "body", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Immutable client activity history entry",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "portalUserEmails": { "type": "array", "description": "Up to 20 authorized client emails" },
+        "action": { "type": "string", "maxLength": 80 },
+        "category": { "type": "string", "enum": ["client", "document", "request", "compliance", "invoice", "query", "share", "communication", "task"] },
+        "description": { "type": "string", "maxLength": 600 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 120 },
+        "actorRole": { "type": "string", "enum": ["ca", "client"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "portalUserEmails", "action", "category", "description",
+        "actorUid", "actorName", "actorRole", "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminUser" },
+      "description": "Trusted firm admin and CA staff role registry"
+    },
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profiles restricted to owner or firm staff"
+    },
+    "/clients/{clientId}": {
+      "schema": { "$ref": "#/entities/Client" },
+      "description": "Client profiles with statutory registrations, multiple GSTINs, WhatsApp opt-in consent, authorized reps, and FY records"
+    },
+    "/requestTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/RequestTemplate" },
+      "description": "Predefined and custom document request templates"
+    },
+    "/documentRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/DocumentRequest" },
+      "description": "Document collection requests per client and financial year"
+    },
+    "/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/ClientDocument" },
+      "description": "Uploaded documents, CA-generated reports, version history, and AI OCR validation outputs"
+    },
+    "/complianceItems/{itemId}": {
+      "schema": { "$ref": "#/entities/ComplianceItem" },
+      "description": "Statutory compliance statuses, GSTR-1/3B/9/9C, TDS, ITR, Advance Tax, ROC, Audit, and custom filings"
+    },
+    "/complianceConfigs/{configId}": {
+      "schema": { "$ref": "#/entities/ComplianceConfig" },
+      "description": "Configurable due-date rules referencing verified official circulars, firm holidays, and custom compliance types"
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/Invoice" },
+      "description": "Client fee invoices and payment statuses"
+    },
+    "/queries/{queryId}": {
+      "schema": { "$ref": "#/entities/ClientQuery" },
+      "description": "Client-to-firm queries and communication threads"
+    },
+    "/queries/{queryId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/QueryMessage" },
+      "description": "Messages inside a query thread gated by parent query membership"
+    },
+    "/communicationTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/CommunicationTemplate" },
+      "description": "Multilingual English, Hindi, and Gujarati templates for WhatsApp Business, Email, and In-App alerts"
+    },
+    "/communicationLogs/{logId}": {
+      "schema": { "$ref": "#/entities/CommunicationLog" },
+      "description": "Client communication delivery and response history across WhatsApp, Email, and In-App channels"
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/Notification" },
+      "description": "In-app notifications for firm staff and client portal users"
+    },
+    "/staffMembers/{staffId}": {
+      "schema": { "$ref": "#/entities/StaffMember" },
+      "description": "CA firm staff roster with department, approval authority, and weekly capacity"
+    },
+    "/tasks/{taskId}": {
+      "schema": { "$ref": "#/entities/PracticeTask" },
+      "description": "Client and practice tasks with multi-member assignees, checklists, attachments, dependencies, and manager approval"
+    },
+    "/tasks/{taskId}/comments/{commentId}": {
+      "schema": { "$ref": "#/entities/TaskComment" },
+      "description": "Comments on practice tasks gated by parent task existence"
+    },
+    "/activityLogs/{logId}": {
+      "schema": { "$ref": "#/entities/ActivityLog" },
+      "description": "Immutable client activity history entries"
+    },
+    "/feeStructures/{structureId}": {
+      "schema": { "$ref": "#/entities/ClientFeeStructure" },
+      "description": "Custom client fee structures and recurring monthly/quarterly billing schedules"
+    },
+    "/creditNotes/{creditNoteId}": {
+      "schema": { "$ref": "#/entities/CreditNote" },
+      "description": "Credit notes and fee adjustments linked to client invoices"
+    },
+    "/firmSettings/{firmId}": {
+      "schema": { "$ref": "#/entities/FirmSettings" },
+      "description": "CA firm profile, tenant isolation config, security policy, data retention, and backup schedule"
+    },
+    "/securityAuditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/SecurityAuditLog" },
+      "description": "Immutable audit log for security, RBAC, billing, backup, and data export actions"
+    },
+    "/loginSessions/{sessionId}": {
+      "schema": { "$ref": "#/entities/LoginSession" },
+      "description": "Login activity history and active session management"
+    }
+  }
+}

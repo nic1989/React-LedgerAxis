@@ -1,0 +1,6 @@
+{
+  "name": "LedgerAxis — CA Practice & Client Portal",
+  "description": "Chartered Accountancy practice management platform with client registry, mobile-friendly client self-service portal, document collection templates, ZIP exports, Excel bulk import, and AI-powered OCR verification.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
