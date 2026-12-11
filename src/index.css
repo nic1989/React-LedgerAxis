@@ -20,6 +20,18 @@
   .tabular-nums {
     font-variant-numeric: tabular-nums;
   }
+
+  button:not(:disabled),
+  a[href],
+  [role="button"]:not([aria-disabled="true"]),
+  [role="menuitem"]:not([aria-disabled="true"]),
+  [role="tab"]:not([aria-disabled="true"]),
+  [role="link"]:not([aria-disabled="true"]),
+  select:not(:disabled),
+  summary,
+  label[for] {
+    cursor: pointer;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -33,6 +45,10 @@
 
 button:disabled,
 button[aria-disabled="true"],
+[role="button"][aria-disabled="true"],
+[role="menuitem"][aria-disabled="true"],
+[role="tab"][aria-disabled="true"],
+a[aria-disabled="true"],
 input:disabled,
 select:disabled,
 textarea:disabled,

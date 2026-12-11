@@ -121,8 +121,8 @@ service cloud.firestore {
           'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'clientCode', 'name', 'entityType', 'category', 'status', 'pan', 'tan', 'cin',
-          'otherRegistrations', 'gstRegistrations', 'primaryEmail', 'phone',
+          'clientCode', 'name', 'legalName', 'tradeName', 'natureOfBusiness', 'entityType', 'category', 'status',
+          'pan', 'tan', 'cin', 'otherRegistrations', 'gstRegistrations', 'gstTaxConfig', 'primaryEmail', 'phone',
           'whatsappNumber', 'whatsappOptIn', 'whatsappConsentDate', 'whatsappConsentSource', 'preferredLanguage',
           'address', 'city', 'state', 'responsibleCaName', 'responsibleCaEmail', 'authorizedReps',
           'portalUserEmails', 'portalUsers', 'fyRecords', 'notes', 'instructions', 'portalAccessToken',
@@ -130,6 +130,9 @@ service cloud.firestore {
         ]) &&
         isValidString(data.clientCode, 1, 32) &&
         isValidString(data.name, 1, 160) &&
+        (!('legalName' in data) || isValidString(data.legalName, 0, 180)) &&
+        (!('tradeName' in data) || isValidString(data.tradeName, 0, 180)) &&
+        (!('natureOfBusiness' in data) || isValidString(data.natureOfBusiness, 0, 160)) &&
         data.entityType in ['Individual', 'Proprietorship', 'Partnership', 'LLP', 'Company'] &&
         data.category in ['Individual', 'Business', 'Company', 'Startup', 'NRI', 'Trust', 'HUF'] &&
         data.status in ['active', 'archived'] &&
@@ -138,6 +141,7 @@ service cloud.firestore {
         isValidString(data.cin, 0, 32) &&
         isValidString(data.otherRegistrations, 0, 300) &&
         isValidMapList(data.gstRegistrations, 20) &&
+        (!('gstTaxConfig' in data) || (data.gstTaxConfig is map && data.gstTaxConfig.keys().size() <= 15)) &&
         isValidString(data.primaryEmail, 3, 160) &&
         isValidString(data.phone, 0, 32) &&
         (!('whatsappNumber' in data) || isValidString(data.whatsappNumber, 0, 32)) &&
@@ -735,6 +739,484 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidGstImportBatch(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod', 'datasetType',
+          'fileName', 'fileFormat', 'fileSize', 'fileSha256', 'storagePath', 'jobId', 'templateName',
+          'status', 'isDuplicateFile', 'duplicateOfBatchId', 'totalRows', 'validRows', 'failedRowsCount',
+          'duplicateRowsCount', 'totalTaxableValue', 'totalIgst', 'totalCgst', 'totalSgst', 'totalCess',
+          'totalInvoiceValue', 'columnMapping', 'failedRowSamples', 'validRowSamples', 'notes',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod', 'datasetType',
+          'fileName', 'fileFormat', 'fileSize', 'fileSha256', 'storagePath', 'jobId', 'templateName',
+          'status', 'isDuplicateFile', 'duplicateOfBatchId', 'totalRows', 'validRows', 'failedRowsCount',
+          'duplicateRowsCount', 'totalTaxableValue', 'totalIgst', 'totalCgst', 'totalSgst', 'totalCess',
+          'totalInvoiceValue', 'columnMapping', 'failedRowSamples', 'validRowSamples', 'notes',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.gstin, 0, 20) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.returnPeriod, 1, 32) &&
+        data.datasetType in ['gstr_2b', 'gstr_2a', 'purchase_register', 'sales_register', 'gstr_1', 'gstr_3b', 'cdn_notes', 'e_invoice', 'other_export'] &&
+        isValidString(data.fileName, 1, 260) &&
+        data.fileFormat in ['xlsx', 'csv', 'json'] &&
+        data.fileSize is number && data.fileSize >= 0 && data.fileSize <= 52428800 &&
+        isValidString(data.fileSha256, 0, 128) &&
+        isValidString(data.storagePath, 0, 400) &&
+        isValidString(data.jobId, 0, 128) &&
+        isValidString(data.templateName, 0, 160) &&
+        data.status in ['queued', 'processing', 'completed', 'completed_with_errors', 'failed'] &&
+        data.isDuplicateFile is bool &&
+        isValidString(data.duplicateOfBatchId, 0, 128) &&
+        data.totalRows is number && data.totalRows >= 0 && data.totalRows <= 500000 &&
+        data.validRows is number && data.validRows >= 0 && data.validRows <= 500000 &&
+        data.failedRowsCount is number && data.failedRowsCount >= 0 && data.failedRowsCount <= 500000 &&
+        data.duplicateRowsCount is number && data.duplicateRowsCount >= 0 && data.duplicateRowsCount <= 500000 &&
+        data.totalTaxableValue is number && data.totalTaxableValue >= -100000000000 && data.totalTaxableValue <= 100000000000 &&
+        data.totalIgst is number && data.totalIgst >= -100000000000 && data.totalIgst <= 100000000000 &&
+        data.totalCgst is number && data.totalCgst >= -100000000000 && data.totalCgst <= 100000000000 &&
+        data.totalSgst is number && data.totalSgst >= -100000000000 && data.totalSgst <= 100000000000 &&
+        data.totalCess is number && data.totalCess >= -100000000000 && data.totalCess <= 100000000000 &&
+        data.totalInvoiceValue is number && data.totalInvoiceValue >= -100000000000 && data.totalInvoiceValue <= 100000000000 &&
+        data.columnMapping is map && data.columnMapping.keys().size() <= 30 &&
+        isValidMapList(data.failedRowSamples, 100) &&
+        isValidMapList(data.validRowSamples, 50) &&
+        isValidString(data.notes, 0, 1000) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGstImportTemplate(data) {
+      return data.keys().hasAll([
+          'name', 'datasetType', 'sourceSoftware', 'description', 'columnMapping',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'name', 'datasetType', 'sourceSoftware', 'description', 'columnMapping',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidString(data.name, 1, 160) &&
+        data.datasetType in ['gstr_2b', 'gstr_2a', 'purchase_register', 'sales_register', 'gstr_1', 'gstr_3b', 'cdn_notes', 'e_invoice', 'other_export'] &&
+        isValidString(data.sourceSoftware, 0, 80) &&
+        isValidString(data.description, 0, 500) &&
+        data.columnMapping is map && data.columnMapping.keys().size() <= 30 &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGstReconciliation(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod', 'reconciliationType',
+          'sourceBatchIds', 'matchedCount', 'mismatchedCount', 'missingInBooksCount',
+          'missingInPortalCount', 'taxableVariance', 'itcVariance', 'status', 'summaryNote',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod', 'reconciliationType',
+          'sourceBatchIds', 'matchedCount', 'mismatchedCount', 'missingInBooksCount',
+          'missingInPortalCount', 'taxableVariance', 'itcVariance', 'status', 'summaryNote',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.gstin, 0, 20) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.returnPeriod, 1, 32) &&
+        data.reconciliationType in [
+          'GSTR-2B vs Purchase Register',
+          'GSTR-2A vs Purchase Register',
+          'GSTR-1 vs Sales Register',
+          'GSTR-3B vs GSTR-1 & 2B',
+          'E-Invoice vs GSTR-1'
+        ] &&
+        isValidStringList(data.sourceBatchIds, 20, 128) &&
+        data.matchedCount is number && data.matchedCount >= 0 && data.matchedCount <= 500000 &&
+        data.mismatchedCount is number && data.mismatchedCount >= 0 && data.mismatchedCount <= 500000 &&
+        data.missingInBooksCount is number && data.missingInBooksCount >= 0 && data.missingInBooksCount <= 500000 &&
+        data.missingInPortalCount is number && data.missingInPortalCount >= 0 && data.missingInPortalCount <= 500000 &&
+        data.taxableVariance is number && data.taxableVariance >= -100000000000 && data.taxableVariance <= 100000000000 &&
+        data.itcVariance is number && data.itcVariance >= -100000000000 && data.itcVariance <= 100000000000 &&
+        data.status in ['reconciled', 'action_required', 'in_review'] &&
+        isValidString(data.summaryNote, 0, 1000) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGstMatchCorrection(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'supplierGstin', 'booksGstin', 'portalInvoiceNo', 'booksInvoiceNo',
+          'normalizedPortalNo', 'normalizedBooksNo', 'ruleScope', 'portalPrefix', 'booksPrefix',
+          'note', 'usageCount', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'supplierGstin', 'booksGstin', 'portalInvoiceNo', 'booksInvoiceNo',
+          'normalizedPortalNo', 'normalizedBooksNo', 'ruleScope', 'portalPrefix', 'booksPrefix',
+          'note', 'usageCount', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.supplierGstin, 0, 20) &&
+        isValidString(data.booksGstin, 0, 20) &&
+        isValidString(data.portalInvoiceNo, 0, 64) &&
+        isValidString(data.booksInvoiceNo, 0, 64) &&
+        isValidString(data.normalizedPortalNo, 0, 64) &&
+        isValidString(data.normalizedBooksNo, 0, 64) &&
+        data.ruleScope in ['invoice_pair', 'supplier_prefix_alias', 'branch_gstin_alias'] &&
+        isValidString(data.portalPrefix, 0, 32) &&
+        isValidString(data.booksPrefix, 0, 32) &&
+        isValidString(data.note, 0, 500) &&
+        data.usageCount is number && data.usageCount >= 0 && data.usageCount <= 100000 &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGstExceptionFollowUp(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod',
+          'supplierGstin', 'supplierName', 'supplierContact', 'invoiceNumber', 'invoiceDate',
+          'exceptionCode', 'suggestedAction', 'itcAtRisk', 'taxableAmount', 'status',
+          'expectedResolutionPeriod', 'followUpCount', 'lastContactedDate', 'notes',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod',
+          'supplierGstin', 'supplierName', 'supplierContact', 'invoiceNumber', 'invoiceDate',
+          'exceptionCode', 'suggestedAction', 'itcAtRisk', 'taxableAmount', 'status',
+          'expectedResolutionPeriod', 'followUpCount', 'lastContactedDate', 'notes',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.gstin, 0, 20) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.returnPeriod, 1, 32) &&
+        isValidString(data.supplierGstin, 0, 20) &&
+        isValidString(data.supplierName, 1, 160) &&
+        isValidString(data.supplierContact, 0, 160) &&
+        isValidString(data.invoiceNumber, 0, 64) &&
+        isValidString(data.invoiceDate, 0, 32) &&
+        data.exceptionCode in [
+          'invoice_absent_in_2b', 'invoice_absent_in_books', 'tax_amount_differs',
+          'gstin_mismatch', 'duplicate_invoice', 'credit_note_mismatch'
+        ] &&
+        isValidString(data.suggestedAction, 1, 160) &&
+        data.itcAtRisk is number && data.itcAtRisk >= -100000000000 && data.itcAtRisk <= 100000000000 &&
+        data.taxableAmount is number && data.taxableAmount >= -100000000000 && data.taxableAmount <= 100000000000 &&
+        data.status in ['pending', 'supplier_contacted', 'promised_next_gstr1', 'resolved', 'written_off'] &&
+        isValidString(data.expectedResolutionPeriod, 0, 32) &&
+        data.followUpCount is number && data.followUpCount >= 0 && data.followUpCount <= 1000 &&
+        isValidString(data.lastContactedDate, 0, 32) &&
+        isValidString(data.notes, 0, 1000) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGstItcAdjustment(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod',
+          'entryKind', 'adjustmentType', 'gstr3bTableRef', 'supplierGstin', 'supplierName',
+          'invoiceNumber', 'igst', 'cgst', 'sgst', 'cess', 'totalAmount', 'status',
+          'reason', 'dueDate', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod',
+          'entryKind', 'adjustmentType', 'gstr3bTableRef', 'supplierGstin', 'supplierName',
+          'invoiceNumber', 'igst', 'cgst', 'sgst', 'cess', 'totalAmount', 'status',
+          'reason', 'dueDate', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.gstin, 0, 20) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.returnPeriod, 1, 32) &&
+        data.entryKind in ['reversal', 'reclaim'] &&
+        data.adjustmentType in [
+          'reversal_rule_37', 'reversal_rule_42_43', 'reversal_sec_17_5',
+          'reversal_excess_claim', 'reclaim_rule_37_paid', 'reclaim_2b_appeared', 'reclaim_other'
+        ] &&
+        isValidString(data.gstr3bTableRef, 0, 64) &&
+        isValidString(data.supplierGstin, 0, 20) &&
+        isValidString(data.supplierName, 0, 160) &&
+        isValidString(data.invoiceNumber, 0, 64) &&
+        data.igst is number && data.igst >= 0 && data.igst <= 100000000000 &&
+        data.cgst is number && data.cgst >= 0 && data.cgst <= 100000000000 &&
+        data.sgst is number && data.sgst >= 0 && data.sgst <= 100000000000 &&
+        data.cess is number && data.cess >= 0 && data.cess <= 100000000000 &&
+        data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 100000000000 &&
+        data.status in ['draft', 'applied_in_3b', 'reclaimed'] &&
+        isValidString(data.reason, 1, 1000) &&
+        isValidString(data.dueDate, 0, 32) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGstItcReview(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod',
+          'reviewKind', 'itemKey', 'supplierGstin', 'supplierName', 'invoiceNumber',
+          'dataMatchStatus', 'legalStatus', 'checklistSection', 'checklistStatus',
+          'itcAmount', 'blockedAmount', 'statutoryBasis', 'reviewerNote',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod',
+          'reviewKind', 'itemKey', 'supplierGstin', 'supplierName', 'invoiceNumber',
+          'dataMatchStatus', 'legalStatus', 'checklistSection', 'checklistStatus',
+          'itcAmount', 'blockedAmount', 'statutoryBasis', 'reviewerNote',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.gstin, 0, 20) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.returnPeriod, 1, 32) &&
+        data.reviewKind in ['invoice_eligibility', 'blocked_checklist'] &&
+        isValidString(data.itemKey, 1, 128) &&
+        isValidString(data.supplierGstin, 0, 20) &&
+        isValidString(data.supplierName, 0, 160) &&
+        isValidString(data.invoiceNumber, 0, 64) &&
+        isValidString(data.dataMatchStatus, 0, 40) &&
+        data.legalStatus in [
+          'pending_legal_review', 'verified_eligible', 'potentially_ineligible',
+          'blocked_17_5', 'deferred_rule_36_4', 'pending_clarification'
+        ] &&
+        isValidString(data.checklistSection, 0, 64) &&
+        data.checklistStatus in ['pending_review', 'verified_clean', 'blocked_credit_identified', 'not_applicable'] &&
+        data.itcAmount is number && data.itcAmount >= -100000000000 && data.itcAmount <= 100000000000 &&
+        data.blockedAmount is number && data.blockedAmount >= 0 && data.blockedAmount <= 100000000000 &&
+        isValidString(data.statutoryBasis, 0, 160) &&
+        isValidString(data.reviewerNote, 0, 1000) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGstItcClarification(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod',
+          'supplierGstin', 'supplierName', 'invoiceNumber', 'category', 'priority',
+          'itcOnHold', 'question', 'assignedTo', 'dueDate', 'status', 'resolutionNote',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod',
+          'supplierGstin', 'supplierName', 'invoiceNumber', 'category', 'priority',
+          'itcOnHold', 'question', 'assignedTo', 'dueDate', 'status', 'resolutionNote',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.gstin, 0, 20) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.returnPeriod, 1, 32) &&
+        isValidString(data.supplierGstin, 0, 20) &&
+        isValidString(data.supplierName, 0, 160) &&
+        isValidString(data.invoiceNumber, 0, 64) &&
+        data.category in [
+          'legal_eligibility', 'blocked_credit_17_5', 'rule_37_payment',
+          'hsn_classification', 'rcm_applicability', 'document_evidence'
+        ] &&
+        data.priority in ['high', 'medium', 'low'] &&
+        data.itcOnHold is number && data.itcOnHold >= 0 && data.itcOnHold <= 100000000000 &&
+        isValidString(data.question, 1, 1000) &&
+        isValidString(data.assignedTo, 0, 120) &&
+        isValidString(data.dueDate, 0, 32) &&
+        data.status in ['open', 'awaiting_client', 'clarified_eligible', 'confirmed_ineligible'] &&
+        isValidString(data.resolutionNote, 0, 1000) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGst3bAmount(val) {
+      return val is number && val >= -100000000000 && val <= 100000000000;
+    }
+
+    function isValidGst3bSnapshot(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod', 'status',
+          'outwardTaxable3b', 'outwardIgst3b', 'outwardCgst3b', 'outwardSgst3b', 'outwardCess3b',
+          'rcmTaxable3b', 'rcmTax3b',
+          'itcGrossIgst3b', 'itcGrossCgst3b', 'itcGrossSgst3b', 'itcGrossCess3b',
+          'itcReversedIgst3b', 'itcReversedCgst3b', 'itcReversedSgst3b', 'itcReversedCess3b',
+          'openingCreditIgst', 'openingCreditCgst', 'openingCreditSgst', 'openingCreditCess',
+          'interestPaid', 'lateFeePaid',
+          'manualCashIgst', 'manualCashCgst', 'manualCashSgst', 'manualCashCess', 'useManualCashPayment',
+          'gstr1Taxable', 'gstr1TotalTax', 'salesBooksTaxable', 'salesBooksTotalTax',
+          'gstr2bTotalItc', 'purchaseBooksTotalItc',
+          'fieldProvenance', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'gstin', 'financialYear', 'returnPeriod', 'status',
+          'outwardTaxable3b', 'outwardIgst3b', 'outwardCgst3b', 'outwardSgst3b', 'outwardCess3b',
+          'rcmTaxable3b', 'rcmTax3b',
+          'itcGrossIgst3b', 'itcGrossCgst3b', 'itcGrossSgst3b', 'itcGrossCess3b',
+          'itcReversedIgst3b', 'itcReversedCgst3b', 'itcReversedSgst3b', 'itcReversedCess3b',
+          'openingCreditIgst', 'openingCreditCgst', 'openingCreditSgst', 'openingCreditCess',
+          'interestPaid', 'lateFeePaid',
+          'manualCashIgst', 'manualCashCgst', 'manualCashSgst', 'manualCashCess', 'useManualCashPayment',
+          'gstr1Taxable', 'gstr1TotalTax', 'salesBooksTaxable', 'salesBooksTotalTax',
+          'gstr2bTotalItc', 'purchaseBooksTotalItc',
+          'fieldProvenance', 'notes', 'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.gstin, 0, 20) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.returnPeriod, 1, 32) &&
+        data.status in ['draft', 'reviewed', 'filed'] &&
+        isValidGst3bAmount(data.outwardTaxable3b) &&
+        isValidGst3bAmount(data.outwardIgst3b) &&
+        isValidGst3bAmount(data.outwardCgst3b) &&
+        isValidGst3bAmount(data.outwardSgst3b) &&
+        isValidGst3bAmount(data.outwardCess3b) &&
+        isValidGst3bAmount(data.rcmTaxable3b) &&
+        isValidGst3bAmount(data.rcmTax3b) &&
+        isValidGst3bAmount(data.itcGrossIgst3b) &&
+        isValidGst3bAmount(data.itcGrossCgst3b) &&
+        isValidGst3bAmount(data.itcGrossSgst3b) &&
+        isValidGst3bAmount(data.itcGrossCess3b) &&
+        isValidGst3bAmount(data.itcReversedIgst3b) &&
+        isValidGst3bAmount(data.itcReversedCgst3b) &&
+        isValidGst3bAmount(data.itcReversedSgst3b) &&
+        isValidGst3bAmount(data.itcReversedCess3b) &&
+        isValidGst3bAmount(data.openingCreditIgst) &&
+        isValidGst3bAmount(data.openingCreditCgst) &&
+        isValidGst3bAmount(data.openingCreditSgst) &&
+        isValidGst3bAmount(data.openingCreditCess) &&
+        isValidGst3bAmount(data.interestPaid) &&
+        isValidGst3bAmount(data.lateFeePaid) &&
+        isValidGst3bAmount(data.manualCashIgst) &&
+        isValidGst3bAmount(data.manualCashCgst) &&
+        isValidGst3bAmount(data.manualCashSgst) &&
+        isValidGst3bAmount(data.manualCashCess) &&
+        data.useManualCashPayment is bool &&
+        isValidGst3bAmount(data.gstr1Taxable) &&
+        isValidGst3bAmount(data.gstr1TotalTax) &&
+        isValidGst3bAmount(data.salesBooksTaxable) &&
+        isValidGst3bAmount(data.salesBooksTotalTax) &&
+        isValidGst3bAmount(data.gstr2bTotalItc) &&
+        isValidGst3bAmount(data.purchaseBooksTotalItc) &&
+        data.fieldProvenance is map && data.fieldProvenance.size() <= 50 &&
+        isValidString(data.notes, 0, 1000) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGstReportProfile(data) {
+      return data.keys().hasAll([
+          'firmId', 'firmName', 'firmTagline', 'firmFrn', 'firmAddress', 'firmEmail', 'firmPhone',
+          'logoStoragePath', 'logoFileName', 'signatureStoragePath', 'signatureFileName',
+          'signatoryName', 'signatoryDesignation', 'membershipNumber', 'udin', 'signingPlace',
+          'accentColor', 'showClientBrandHeader', 'clientBannerNote', 'footerDisclaimer',
+          'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'firmId', 'firmName', 'firmTagline', 'firmFrn', 'firmAddress', 'firmEmail', 'firmPhone',
+          'logoStoragePath', 'logoFileName', 'signatureStoragePath', 'signatureFileName',
+          'signatoryName', 'signatoryDesignation', 'membershipNumber', 'udin', 'signingPlace',
+          'accentColor', 'showClientBrandHeader', 'clientBannerNote', 'footerDisclaimer',
+          'updatedBy', 'updatedByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.firmId) &&
+        isValidString(data.firmName, 1, 160) &&
+        isValidString(data.firmTagline, 0, 160) &&
+        isValidString(data.firmFrn, 0, 40) &&
+        isValidString(data.firmAddress, 0, 300) &&
+        isValidString(data.firmEmail, 0, 160) &&
+        isValidString(data.firmPhone, 0, 40) &&
+        isValidString(data.logoStoragePath, 0, 260) &&
+        isValidString(data.logoFileName, 0, 160) &&
+        isValidString(data.signatureStoragePath, 0, 260) &&
+        isValidString(data.signatureFileName, 0, 160) &&
+        isValidString(data.signatoryName, 0, 120) &&
+        isValidString(data.signatoryDesignation, 0, 120) &&
+        isValidString(data.membershipNumber, 0, 40) &&
+        isValidString(data.udin, 0, 40) &&
+        isValidString(data.signingPlace, 0, 80) &&
+        data.accentColor is string && data.accentColor.matches('^#[0-9A-Fa-f]{6}$') &&
+        data.showClientBrandHeader is bool &&
+        isValidString(data.clientBannerNote, 0, 300) &&
+        isValidString(data.footerDisclaimer, 0, 600) &&
+        isValidString(data.updatedBy, 1, 128) &&
+        isValidString(data.updatedByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidGstSupplierFollowUpCase(data) {
+      return data.keys().hasAll([
+          'clientId', 'clientName', 'clientGstin', 'financialYear', 'returnPeriod',
+          'supplierGstin', 'supplierName', 'supplierEmail', 'supplierPhone', 'supplierContactPerson',
+          'whatsappOptIn', 'status', 'priority', 'expectedResolutionPeriod',
+          'totalTaxableAmount', 'totalItcAtRisk', 'recoveredItcAmount',
+          'invoiceCount', 'reconciledInvoiceCount', 'lastContactedAt', 'lastChannel',
+          'supplierResponseSummary', 'invoices', 'revisedDocuments', 'history',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'clientId', 'clientName', 'clientGstin', 'financialYear', 'returnPeriod',
+          'supplierGstin', 'supplierName', 'supplierEmail', 'supplierPhone', 'supplierContactPerson',
+          'whatsappOptIn', 'status', 'priority', 'expectedResolutionPeriod',
+          'totalTaxableAmount', 'totalItcAtRisk', 'recoveredItcAmount',
+          'invoiceCount', 'reconciledInvoiceCount', 'lastContactedAt', 'lastChannel',
+          'supplierResponseSummary', 'invoices', 'revisedDocuments', 'history',
+          'createdBy', 'createdByName', 'createdAt', 'updatedAt'
+        ]) &&
+        isValidId(data.clientId) &&
+        isValidString(data.clientName, 1, 160) &&
+        isValidString(data.clientGstin, 0, 20) &&
+        isValidString(data.financialYear, 4, 16) &&
+        isValidString(data.returnPeriod, 1, 32) &&
+        isValidString(data.supplierGstin, 0, 20) &&
+        isValidString(data.supplierName, 1, 160) &&
+        isValidString(data.supplierEmail, 0, 160) &&
+        isValidString(data.supplierPhone, 0, 40) &&
+        isValidString(data.supplierContactPerson, 0, 120) &&
+        data.whatsappOptIn is bool &&
+        data.status in ['pending', 'contacted', 'awaiting_response', 'committed_amendment', 'revised_doc_received', 'reconciled', 'disputed'] &&
+        data.priority in ['high', 'medium', 'low'] &&
+        isValidString(data.expectedResolutionPeriod, 0, 32) &&
+        isValidGst3bAmount(data.totalTaxableAmount) &&
+        isValidGst3bAmount(data.totalItcAtRisk) &&
+        isValidGst3bAmount(data.recoveredItcAmount) &&
+        data.invoiceCount is number && data.invoiceCount >= 0 && data.invoiceCount <= 100 &&
+        data.reconciledInvoiceCount is number && data.reconciledInvoiceCount >= 0 && data.reconciledInvoiceCount <= 100 &&
+        isValidString(data.lastContactedAt, 0, 40) &&
+        data.lastChannel in ['none', 'email', 'whatsapp', 'phone', 'portal'] &&
+        isValidString(data.supplierResponseSummary, 0, 1000) &&
+        data.invoices is list && data.invoices.size() <= 100 &&
+        (data.invoices.size() == 0 || data.invoices[0] is map) &&
+        data.revisedDocuments is list && data.revisedDocuments.size() <= 25 &&
+        (data.revisedDocuments.size() == 0 || data.revisedDocuments[0] is map) &&
+        data.history is list && data.history.size() <= 60 &&
+        (data.history.size() == 0 || data.history[0] is map) &&
+        isValidString(data.createdBy, 1, 128) &&
+        isValidString(data.createdByName, 1, 120) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     // =========================================================================
     // COLLECTION MATCH BLOCKS
     // =========================================================================
@@ -789,8 +1271,8 @@ service cloud.firestore {
         incoming().updatedAt == request.time && (
           // Action: Firm Staff Full Profile Maintenance
           (isFirmStaff() && incoming().diff(existing()).affectedKeys().hasOnly([
-            'clientCode', 'name', 'entityType', 'category', 'status', 'pan', 'tan', 'cin',
-            'otherRegistrations', 'gstRegistrations', 'primaryEmail', 'phone',
+            'clientCode', 'name', 'legalName', 'tradeName', 'natureOfBusiness', 'entityType', 'category', 'status',
+            'pan', 'tan', 'cin', 'otherRegistrations', 'gstRegistrations', 'gstTaxConfig', 'primaryEmail', 'phone',
             'whatsappNumber', 'whatsappOptIn', 'whatsappConsentDate', 'whatsappConsentSource', 'preferredLanguage',
             'address', 'city', 'state', 'responsibleCaName', 'responsibleCaEmail', 'authorizedReps',
             'portalUserEmails', 'portalUsers', 'fyRecords', 'notes', 'instructions', 'portalAccessToken', 'updatedAt'
@@ -1232,6 +1714,255 @@ service cloud.firestore {
             request.auth.token.email in get(/databases/$(database)/documents/clients/$(incoming().clientId)).data.portalUserEmails)
         );
       allow update, delete: if false;
+    }
+
+    match /gstImportBatches/{batchId} {
+      allow get: if isVerifiedUser() && isValidId(batchId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(batchId) && isValidGstImportBatch(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(batchId) && isValidGstImportBatch(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'notes', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(batchId) && isFirmStaff();
+    }
+
+    match /gstImportTemplates/{templateId} {
+      allow get: if isVerifiedUser() && isValidId(templateId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(templateId) && isValidGstImportTemplate(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff();
+      allow update: if isVerifiedUser() && isValidId(templateId) && isValidGstImportTemplate(incoming()) &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'datasetType', 'sourceSoftware', 'description', 'columnMapping', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(templateId) && isFirmStaff();
+    }
+
+    match /gstReconciliations/{reconId} {
+      allow get: if isVerifiedUser() && isValidId(reconId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(reconId) && isValidGstReconciliation(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(reconId) && isValidGstReconciliation(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'summaryNote', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(reconId) && isFirmStaff();
+    }
+
+    match /gstMatchCorrections/{correctionId} {
+      allow get: if isVerifiedUser() && isValidId(correctionId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(correctionId) && isValidGstMatchCorrection(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(correctionId) && isValidGstMatchCorrection(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'note', 'usageCount', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(correctionId) && isFirmStaff();
+    }
+
+    match /gstExceptionFollowUps/{followUpId} {
+      allow get: if isVerifiedUser() && isValidId(followUpId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(followUpId) && isValidGstExceptionFollowUp(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(followUpId) && isValidGstExceptionFollowUp(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'supplierContact', 'status', 'expectedResolutionPeriod', 'followUpCount',
+          'lastContactedDate', 'notes', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(followUpId) && isFirmStaff();
+    }
+
+    match /gstItcAdjustments/{adjustmentId} {
+      allow get: if isVerifiedUser() && isValidId(adjustmentId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(adjustmentId) && isValidGstItcAdjustment(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(adjustmentId) && isValidGstItcAdjustment(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reason', 'dueDate', 'gstr3bTableRef', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(adjustmentId) && isFirmStaff();
+    }
+
+    match /gstItcReviews/{reviewId} {
+      allow get: if isVerifiedUser() && isValidId(reviewId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(reviewId) && isValidGstItcReview(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(reviewId) && isValidGstItcReview(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'legalStatus', 'checklistStatus', 'blockedAmount', 'statutoryBasis',
+          'reviewerNote', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(reviewId) && isFirmStaff();
+    }
+
+    match /gstItcClarifications/{clarificationId} {
+      allow get: if isVerifiedUser() && isValidId(clarificationId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(clarificationId) && isValidGstItcClarification(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(clarificationId) && isValidGstItcClarification(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'priority', 'itcOnHold', 'assignedTo', 'dueDate', 'status',
+          'resolutionNote', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(clarificationId) && isFirmStaff();
+    }
+
+    match /gst3bSnapshots/{snapshotId} {
+      allow get: if isVerifiedUser() && isValidId(snapshotId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(snapshotId) && isValidGst3bSnapshot(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(snapshotId) && isValidGst3bSnapshot(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'status',
+          'outwardTaxable3b', 'outwardIgst3b', 'outwardCgst3b', 'outwardSgst3b', 'outwardCess3b',
+          'rcmTaxable3b', 'rcmTax3b',
+          'itcGrossIgst3b', 'itcGrossCgst3b', 'itcGrossSgst3b', 'itcGrossCess3b',
+          'itcReversedIgst3b', 'itcReversedCgst3b', 'itcReversedSgst3b', 'itcReversedCess3b',
+          'openingCreditIgst', 'openingCreditCgst', 'openingCreditSgst', 'openingCreditCess',
+          'interestPaid', 'lateFeePaid',
+          'manualCashIgst', 'manualCashCgst', 'manualCashSgst', 'manualCashCess', 'useManualCashPayment',
+          'gstr1Taxable', 'gstr1TotalTax', 'salesBooksTaxable', 'salesBooksTotalTax',
+          'gstr2bTotalItc', 'purchaseBooksTotalItc',
+          'fieldProvenance', 'notes', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(snapshotId) && isFirmStaff();
+    }
+
+    match /gstReportProfiles/{profileId} {
+      allow get: if isVerifiedUser() && isValidId(profileId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(profileId) && isValidGstReportProfile(incoming()) &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff();
+      allow update: if isVerifiedUser() && isValidId(profileId) && isValidGstReportProfile(incoming()) &&
+        incoming().firmId == existing().firmId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedBy == request.auth.uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'firmName', 'firmTagline', 'firmFrn', 'firmAddress', 'firmEmail', 'firmPhone',
+          'logoStoragePath', 'logoFileName', 'signatureStoragePath', 'signatureFileName',
+          'signatoryName', 'signatoryDesignation', 'membershipNumber', 'udin', 'signingPlace',
+          'accentColor', 'showClientBrandHeader', 'clientBannerNote', 'footerDisclaimer',
+          'updatedBy', 'updatedByName', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(profileId) && isFirmOwnerOrAdmin();
+    }
+
+    match /gstSupplierFollowUps/{caseId} {
+      allow get: if isVerifiedUser() && isValidId(caseId) && isFirmStaff();
+      allow list: if isFirmStaff();
+      allow create: if isVerifiedUser() && isValidId(caseId) && isValidGstSupplierFollowUpCase(incoming()) &&
+        incoming().createdBy == request.auth.uid &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        isFirmStaff() &&
+        clientExists(incoming().clientId);
+      allow update: if isVerifiedUser() && isValidId(caseId) && isValidGstSupplierFollowUpCase(incoming()) &&
+        incoming().clientId == existing().clientId &&
+        incoming().createdBy == existing().createdBy &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'supplierName', 'supplierEmail', 'supplierPhone', 'supplierContactPerson', 'whatsappOptIn',
+          'status', 'priority', 'expectedResolutionPeriod',
+          'totalTaxableAmount', 'totalItcAtRisk', 'recoveredItcAmount',
+          'invoiceCount', 'reconciledInvoiceCount', 'lastContactedAt', 'lastChannel',
+          'supplierResponseSummary', 'invoices', 'revisedDocuments', 'history', 'updatedAt'
+        ]) &&
+        isFirmStaff();
+      allow delete: if isVerifiedUser() && isValidId(caseId) && isFirmStaff();
     }
   }
 }

@@ -19,6 +19,7 @@ import {
   Building2,
   ShieldCheck,
   ReceiptIndianRupee,
+  FileSpreadsheet,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { ErrorBoundary } from './components/ui/ErrorBoundary';
@@ -32,6 +33,7 @@ import { TasksTeamView } from './components/tasks/TasksTeamView';
 import { FirmOverviewDashboard } from './components/dashboard/FirmOverviewDashboard';
 import { FeesBillingView } from './components/billing/FeesBillingView';
 import { AdminSecurityView } from './components/admin/AdminSecurityView';
+import { GstHubView } from './components/gst/GstHubView';
 import {
   approveUserAsFirmStaff,
   createClient,
@@ -42,6 +44,13 @@ import {
   createCreditNote,
   createDocumentRequest,
   createFeeStructure,
+  createGstExceptionFollowUp,
+  createGstImportBatch,
+  createGstImportTemplate,
+  createGstItcAdjustment,
+  createGstItcClarification,
+  createGstMatchCorrection,
+  createGstReconciliation,
   createInvoice,
   createNotification,
   createRequestTemplate,
@@ -52,6 +61,14 @@ import {
   deleteComplianceConfig,
   deleteComplianceItem,
   deleteFeeStructure,
+  deleteGstExceptionFollowUp,
+  deleteGstImportBatch,
+  deleteGstImportTemplate,
+  deleteGstItcAdjustment,
+  deleteGstItcClarification,
+  deleteGstMatchCorrection,
+  deleteGstReconciliation,
+  deleteGst3bSnapshot,
   deleteInvoice,
   deleteRequestTemplate,
   deleteStaffMember,
@@ -60,11 +77,23 @@ import {
   fetchClients,
   fetchComplianceConfigs,
   fetchComplianceItems,
+  createSupplierFollowUpCase,
+  deleteSupplierFollowUpCase,
   fetchCreditNotes,
   fetchDocumentRequests,
   fetchDocuments,
   fetchFeeStructures,
   fetchFirmSettings,
+  fetchGstExceptionFollowUps,
+  fetchGstImportBatches,
+  fetchGstImportTemplates,
+  fetchGstItcAdjustments,
+  fetchGstItcClarifications,
+  fetchGstItcReviews,
+  fetchGstMatchCorrections,
+  fetchGstReconciliations,
+  fetchGstReportProfile,
+  fetchGst3bSnapshots,
   fetchInvoices,
   fetchLoginSessions,
   fetchNotifications,
@@ -73,6 +102,7 @@ import {
   fetchRequestTemplates,
   fetchSecurityAuditLogs,
   fetchStaffMembers,
+  fetchSupplierFollowUpCases,
   fetchTasks,
   logSecurityAudit,
   markInvoicePaid,
@@ -82,6 +112,7 @@ import {
   revokeLoginSession,
   saveDocumentAiAnalysis,
   saveFirmSettings,
+  saveGstReportProfile,
   sendInvoicePaymentReminder,
   sendQueryReply,
   updateClient,
@@ -91,11 +122,18 @@ import {
   updateDocumentAccessLevel,
   updateDocumentRequestProgress,
   updateFeeStructure,
+  updateGstExceptionFollowUp,
+  updateGstItcAdjustment,
+  updateGstItcClarification,
+  updateGstReconciliationStatus,
   updateQueryStatus,
   updateStaffMember,
+  updateSupplierFollowUpCase,
   updateTask,
   uploadNewDocumentVersion,
   upsertAdminAccessRecord,
+  upsertGst3bSnapshot,
+  upsertGstItcReview,
 } from './services/firestoreService';
 import { seedExtendedPracticeModules, seedSamplePracticeData } from './services/seedService';
 import {
@@ -122,6 +160,17 @@ import type {
   DocumentStatus,
   FirmAccessRole,
   FirmSettings,
+  GstExceptionFollowUp,
+  GstImportBatch,
+  GstImportTemplate,
+  GstItcAdjustment,
+  GstItcClarification,
+  GstItcReviewRecord,
+  GstMatchCorrection,
+  Gstr3bSnapshotRecord,
+  GstReconciliationRun,
+  GstReportBrandingProfile,
+  GstSupplierFollowUpCase,
   Invoice,
   LoginSession,
   PracticeTask,
@@ -140,6 +189,7 @@ import type { UploadDocumentModal } from './components/documents/UploadDocumentM
 type PracticeNav =
   | 'dashboard'
   | 'clients'
+  | 'gst'
   | 'documents'
   | 'compliance'
   | 'billing'
@@ -189,6 +239,17 @@ function WorkspaceApp() {
   const [firmSettings, setFirmSettings] = useState<FirmSettings | null>(null);
   const [auditLogs, setAuditLogs] = useState<SecurityAuditLog[]>([]);
   const [loginSessions, setLoginSessions] = useState<LoginSession[]>([]);
+  const [gstBatches, setGstBatches] = useState<GstImportBatch[]>([]);
+  const [gstTemplates, setGstTemplates] = useState<GstImportTemplate[]>([]);
+  const [gstReconciliations, setGstReconciliations] = useState<GstReconciliationRun[]>([]);
+  const [gstMatchCorrections, setGstMatchCorrections] = useState<GstMatchCorrection[]>([]);
+  const [gstExceptionFollowUps, setGstExceptionFollowUps] = useState<GstExceptionFollowUp[]>([]);
+  const [gstItcAdjustments, setGstItcAdjustments] = useState<GstItcAdjustment[]>([]);
+  const [gstItcReviews, setGstItcReviews] = useState<GstItcReviewRecord[]>([]);
+  const [gstItcClarifications, setGstItcClarifications] = useState<GstItcClarification[]>([]);
+  const [gst3bSnapshots, setGst3bSnapshots] = useState<Gstr3bSnapshotRecord[]>([]);
+  const [gstReportProfile, setGstReportProfile] = useState<GstReportBrandingProfile | null>(null);
+  const [gstSupplierFollowUps, setGstSupplierFollowUps] = useState<GstSupplierFollowUpCase[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [seeding, setSeeding] = useState(false);
@@ -228,6 +289,17 @@ function WorkspaceApp() {
         settings,
         audits,
         sessions,
+        gBatches,
+        gTemplates,
+        gRecons,
+        gCorrections,
+        gFollowUps,
+        gItcAdj,
+        gItcRevs,
+        gItcClars,
+        g3bSnaps,
+        gRepProfile,
+        gSupFollowUps,
       ] = await Promise.all([
         fetchClients(isFirmStaff, email),
         fetchDocuments(isFirmStaff, email),
@@ -247,6 +319,17 @@ function WorkspaceApp() {
         isFirmStaff ? fetchFirmSettings(firmId).catch(() => null) : Promise.resolve(null),
         isFirmStaff ? fetchSecurityAuditLogs(200).catch(() => []) : Promise.resolve([]),
         isFirmStaff ? fetchLoginSessions(isFirmAdmin, user.uid).catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGstImportBatches().catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGstImportTemplates().catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGstReconciliations().catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGstMatchCorrections().catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGstExceptionFollowUps().catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGstItcAdjustments().catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGstItcReviews().catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGstItcClarifications().catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGst3bSnapshots().catch(() => []) : Promise.resolve([]),
+        isFirmStaff ? fetchGstReportProfile(firmId).catch(() => null) : Promise.resolve(null),
+        isFirmStaff ? fetchSupplierFollowUpCases().catch(() => []) : Promise.resolve([]),
       ]);
       setClients(cli);
       setDocuments(docs);
@@ -266,6 +349,17 @@ function WorkspaceApp() {
       setFirmSettings(settings);
       setAuditLogs(audits);
       setLoginSessions(sessions);
+      setGstBatches(gBatches);
+      setGstTemplates(gTemplates);
+      setGstReconciliations(gRecons);
+      setGstMatchCorrections(gCorrections);
+      setGstExceptionFollowUps(gFollowUps);
+      setGstItcAdjustments(gItcAdj);
+      setGstItcReviews(gItcRevs);
+      setGstItcClarifications(gItcClars);
+      setGst3bSnapshots(g3bSnaps);
+      setGstReportProfile(gRepProfile);
+      setGstSupplierFollowUps(gSupFollowUps);
 
       // Check URL ?portal=<token> to auto-open matching client portal
       const params = new URLSearchParams(window.location.search);
@@ -631,6 +725,78 @@ function WorkspaceApp() {
     [tasks, hasClientRestriction, allowedClientIdSet]
   );
 
+  const scopedGstBatches = useMemo(
+    () =>
+      hasClientRestriction
+        ? gstBatches.filter((b) => allowedClientIdSet.has(b.clientId))
+        : gstBatches,
+    [gstBatches, hasClientRestriction, allowedClientIdSet]
+  );
+
+  const scopedGstReconciliations = useMemo(
+    () =>
+      hasClientRestriction
+        ? gstReconciliations.filter((r) => allowedClientIdSet.has(r.clientId))
+        : gstReconciliations,
+    [gstReconciliations, hasClientRestriction, allowedClientIdSet]
+  );
+
+  const scopedGstMatchCorrections = useMemo(
+    () =>
+      hasClientRestriction
+        ? gstMatchCorrections.filter((c) => allowedClientIdSet.has(c.clientId))
+        : gstMatchCorrections,
+    [gstMatchCorrections, hasClientRestriction, allowedClientIdSet]
+  );
+
+  const scopedGstExceptionFollowUps = useMemo(
+    () =>
+      hasClientRestriction
+        ? gstExceptionFollowUps.filter((f) => allowedClientIdSet.has(f.clientId))
+        : gstExceptionFollowUps,
+    [gstExceptionFollowUps, hasClientRestriction, allowedClientIdSet]
+  );
+
+  const scopedGstItcAdjustments = useMemo(
+    () =>
+      hasClientRestriction
+        ? gstItcAdjustments.filter((a) => allowedClientIdSet.has(a.clientId))
+        : gstItcAdjustments,
+    [gstItcAdjustments, hasClientRestriction, allowedClientIdSet]
+  );
+
+  const scopedGstItcReviews = useMemo(
+    () =>
+      hasClientRestriction
+        ? gstItcReviews.filter((r) => allowedClientIdSet.has(r.clientId))
+        : gstItcReviews,
+    [gstItcReviews, hasClientRestriction, allowedClientIdSet]
+  );
+
+  const scopedGstItcClarifications = useMemo(
+    () =>
+      hasClientRestriction
+        ? gstItcClarifications.filter((c) => allowedClientIdSet.has(c.clientId))
+        : gstItcClarifications,
+    [gstItcClarifications, hasClientRestriction, allowedClientIdSet]
+  );
+
+  const scopedGst3bSnapshots = useMemo(
+    () =>
+      hasClientRestriction
+        ? gst3bSnapshots.filter((s) => allowedClientIdSet.has(s.clientId))
+        : gst3bSnapshots,
+    [gst3bSnapshots, hasClientRestriction, allowedClientIdSet]
+  );
+
+  const scopedGstSupplierFollowUps = useMemo(
+    () =>
+      hasClientRestriction
+        ? gstSupplierFollowUps.filter((c) => allowedClientIdSet.has(c.clientId))
+        : gstSupplierFollowUps,
+    [gstSupplierFollowUps, hasClientRestriction, allowedClientIdSet]
+  );
+
   if (!authReady) {
     return (
       <div className="min-h-screen bg-slate-50 flex items-center justify-center">
@@ -917,6 +1083,7 @@ function WorkspaceApp() {
   const sidebarItems: Array<{ id: PracticeNav; label: string; icon: React.ComponentType<{ className?: string }>; count?: number }> = [
     { id: 'dashboard', label: 'Practice Overview', icon: LayoutDashboard },
     { id: 'clients', label: 'Clients', icon: Users, count: scopedClients.length },
+    { id: 'gst', label: 'GST Profiles & Import', icon: FileSpreadsheet, count: scopedGstBatches.length },
     { id: 'documents', label: 'Documents & AI OCR', icon: FileCheck2, count: pendingReviewDocs.length },
     { id: 'compliance', label: 'Compliance', icon: CalendarClock, count: upcomingFilings.length },
     { id: 'billing', label: 'Fees & Billing', icon: ReceiptIndianRupee, count: openInvoicesCount },
@@ -928,6 +1095,7 @@ function WorkspaceApp() {
   const pageLabels: Record<PracticeNav, string> = {
     dashboard: 'Practice Overview & Reports',
     clients: 'Client Directory',
+    gst: 'GST Profiles & Data Import',
     documents: 'Document Collection & AI OCR',
     compliance: 'Compliance Calendar & Rules',
     billing: 'Fees, Invoices & Collections',
@@ -1276,6 +1444,251 @@ function WorkspaceApp() {
               onOpenClientPortal={(c) => setPortalClientId(c.id)}
               onSeedSampleData={handleSeedSampleData}
               seeding={seeding}
+            />
+          )}
+
+          {nav === 'gst' && (
+            <GstHubView
+              clients={scopedClients}
+              firmSettings={firmSettings}
+              gstReportProfile={gstReportProfile}
+              gstSupplierFollowUps={scopedGstSupplierFollowUps}
+              currentActorName={user.displayName || user.email?.split('@')[0] || 'CA Staff'}
+              gstBatches={scopedGstBatches}
+              gstTemplates={gstTemplates}
+              gstReconciliations={scopedGstReconciliations}
+              gstMatchCorrections={scopedGstMatchCorrections}
+              gstExceptionFollowUps={scopedGstExceptionFollowUps}
+              gstItcAdjustments={scopedGstItcAdjustments}
+              gstItcReviews={scopedGstItcReviews}
+              gstItcClarifications={scopedGstItcClarifications}
+              gst3bSnapshots={scopedGst3bSnapshots}
+              onCreateClient={handleCreateClient}
+              onUpdateClient={handleUpdateClient}
+              onCreateGstBatch={async (client, payload) => {
+                const batchId = await createGstImportBatch(client, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'export',
+                  action: 'GST Data Batch Imported',
+                  severity: payload.failedRowsCount > 0 ? 'warning' : 'info',
+                  targetType: 'gstImportBatch',
+                  targetId: batchId,
+                  description: `Imported ${payload.datasetType} (${payload.fileName}) for ${client.name} (${payload.validRows}/${payload.totalRows} valid rows).`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                showToast(`Saved GST import "${payload.fileName}" (${payload.validRows} valid rows).`);
+              }}
+              onDeleteGstBatch={async (batchId) => {
+                await deleteGstImportBatch(batchId);
+                await refreshAllData();
+                showToast('GST import batch removed.');
+              }}
+              onCreateGstTemplate={async (payload) => {
+                await createGstImportTemplate(payload);
+                await refreshAllData();
+                showToast(`Saved reusable import template "${payload.name}".`);
+              }}
+              onDeleteGstTemplate={async (templateId) => {
+                await deleteGstImportTemplate(templateId);
+                await refreshAllData();
+                showToast('Import template deleted.');
+              }}
+              onCreateReconciliation={async (client, payload) => {
+                const reconId = await createGstReconciliation(client, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'client',
+                  action: 'GST Reconciliation Logged',
+                  severity: 'info',
+                  targetType: 'gstReconciliation',
+                  targetId: reconId,
+                  description: `Logged ${payload.reconciliationType} for ${client.name} (${payload.returnPeriod} FY ${payload.financialYear}).`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                showToast(`Reconciliation logged for ${client.name}.`);
+              }}
+              onUpdateReconciliationStatus={async (reconId, status, summaryNote) => {
+                await updateGstReconciliationStatus(reconId, status, summaryNote);
+                await refreshAllData();
+                showToast(`Reconciliation marked ${formatStatusLabel(status)}.`);
+              }}
+              onDeleteReconciliation={async (reconId) => {
+                await deleteGstReconciliation(reconId);
+                await refreshAllData();
+                showToast('Reconciliation log deleted.');
+              }}
+              onCreateMatchCorrection={async (client, payload) => {
+                const corrId = await createGstMatchCorrection(client, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'client',
+                  action: 'GST Match Correction Saved',
+                  severity: 'info',
+                  targetType: 'gstMatchCorrection',
+                  targetId: corrId,
+                  description: `Saved ${payload.ruleScope} correction (${payload.portalInvoiceNo} ↔ ${payload.booksInvoiceNo}) for ${client.name}.`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                showToast('Saved match correction for future suggestions.');
+              }}
+              onDeleteMatchCorrection={async (correctionId) => {
+                await deleteGstMatchCorrection(correctionId);
+                await refreshAllData();
+                showToast('Match correction removed.');
+              }}
+              onCreateExceptionFollowUp={async (client, payload) => {
+                const followUpId = await createGstExceptionFollowUp(client, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'client',
+                  action: 'Supplier Exception Follow-up Created',
+                  severity: 'info',
+                  targetType: 'gstExceptionFollowUp',
+                  targetId: followUpId,
+                  description: `Logged supplier follow-up for ${payload.supplierName} (${payload.supplierGstin}) on ${client.name}.`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                showToast(`Supplier follow-up logged for ${payload.supplierName}.`);
+              }}
+              onUpdateExceptionFollowUp={async (followUpId, updates) => {
+                await updateGstExceptionFollowUp(followUpId, updates);
+                await refreshAllData();
+                showToast('Supplier follow-up updated.');
+              }}
+              onDeleteExceptionFollowUp={async (followUpId) => {
+                await deleteGstExceptionFollowUp(followUpId);
+                await refreshAllData();
+                showToast('Supplier follow-up removed.');
+              }}
+              onCreateItcAdjustment={async (client, payload) => {
+                const adjId = await createGstItcAdjustment(client, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'client',
+                  action: 'ITC Reversal/Reclaim Logged',
+                  severity: 'info',
+                  targetType: 'gstItcAdjustment',
+                  targetId: adjId,
+                  description: `Logged ${payload.adjustmentType} (${payload.returnPeriod} FY ${payload.financialYear}) for ${client.name}.`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                showToast('ITC adjustment entry saved.');
+              }}
+              onUpdateItcAdjustment={async (adjustmentId, updates) => {
+                await updateGstItcAdjustment(adjustmentId, updates);
+                await refreshAllData();
+                showToast('ITC adjustment updated.');
+              }}
+              onDeleteItcAdjustment={async (adjustmentId) => {
+                await deleteGstItcAdjustment(adjustmentId);
+                await refreshAllData();
+                showToast('ITC adjustment removed.');
+              }}
+              onUpsertItcReview={async (client, existingReviewId, payload) => {
+                const revId = await upsertGstItcReview(client, existingReviewId, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'client',
+                  action: 'ITC Legal Eligibility Reviewed',
+                  severity: 'info',
+                  targetType: 'gstItcReview',
+                  targetId: revId,
+                  description: `Updated ${payload.reviewKind} review (${payload.invoiceNumber || payload.checklistSection}) to ${payload.legalStatus || payload.checklistStatus} for ${client.name}.`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                showToast('ITC legal review saved.');
+              }}
+              onCreateItcClarification={async (client, payload) => {
+                const clarId = await createGstItcClarification(client, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'client',
+                  action: 'ITC Clarification Raised',
+                  severity: 'info',
+                  targetType: 'gstItcClarification',
+                  targetId: clarId,
+                  description: `Raised ITC clarification "${payload.question.slice(0, 80)}" for ${client.name}.`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                showToast('Pending ITC clarification logged.');
+              }}
+              onUpdateItcClarification={async (clarificationId, updates) => {
+                await updateGstItcClarification(clarificationId, updates);
+                await refreshAllData();
+                showToast('ITC clarification updated.');
+              }}
+              onDeleteItcClarification={async (clarificationId) => {
+                await deleteGstItcClarification(clarificationId);
+                await refreshAllData();
+                showToast('ITC clarification removed.');
+              }}
+              onUpsertGst3bSnapshot={async (client, existingSnapshotId, payload) => {
+                const snapId = await upsertGst3bSnapshot(client, existingSnapshotId, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'client',
+                  action: 'GSTR-3B Comparison Snapshot Saved',
+                  severity: 'info',
+                  targetType: 'gst3bSnapshot',
+                  targetId: snapId,
+                  description: `Saved GSTR-3B working sheet (${payload.returnPeriod} FY ${payload.financialYear}, status: ${payload.status}) for ${client.name}.`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                showToast(`GSTR-3B snapshot saved for ${payload.returnPeriod}.`);
+              }}
+              onDeleteGst3bSnapshot={async (snapshotId) => {
+                await deleteGst3bSnapshot(snapshotId);
+                await refreshAllData();
+                showToast('GSTR-3B snapshot removed.');
+              }}
+              onSaveGstReportProfile={async (payload) => {
+                const profileId = await saveGstReportProfile(firmId, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'export',
+                  action: 'GST Report Branding Profile Saved',
+                  severity: 'info',
+                  targetType: 'gstReportProfile',
+                  targetId: profileId,
+                  description: `Updated CA firm letterhead, logo/signature references, and client report branding for ${payload.firmName}.`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                showToast('CA firm report branding & signature profile saved.');
+              }}
+              onCreateSupplierFollowUpCase={async (client, payload) => {
+                const caseId = await createSupplierFollowUpCase(client, payload);
+                await logSecurityAudit({
+                  firmId,
+                  category: 'client',
+                  action: 'Supplier Follow-Up Case Created',
+                  severity: 'info',
+                  targetType: 'gstSupplierFollowUp',
+                  targetId: caseId,
+                  description: `Created supplier follow-up case for ${payload.supplierName} (${payload.supplierGstin || 'N/A'}) on ${client.name} with ${payload.invoiceCount} invoice(s).`,
+                  actorRole: role,
+                });
+                await refreshAllData();
+                return caseId;
+              }}
+              onUpdateSupplierFollowUpCase={async (caseId, updates) => {
+                await updateSupplierFollowUpCase(caseId, updates);
+                await refreshAllData();
+              }}
+              onDeleteSupplierFollowUpCase={async (caseId) => {
+                await deleteSupplierFollowUpCase(caseId);
+                await refreshAllData();
+                showToast('Supplier follow-up case deleted.');
+              }}
             />
           )}
 

@@ -9,6 +9,53 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { GoogleGenAI, Type } from '@google/genai';
 import { createServer as createViteServer } from 'vite';
+import {
+  buildGstClientExcelTemplateBuffer,
+  generateSampleGstFile,
+  GstImportManager,
+  parseGstClientExcelBuffer,
+  type ServerGstDatasetType,
+} from './server/gstImportEngine';
+import {
+  buildReconciledPair,
+  buildReconciliationExcelBuffer,
+  buildSampleReconciliationPair,
+  DEFAULT_ENGINE_RULES,
+  runGstReconciliationEngine,
+} from './server/gstReconciliationEngine';
+import {
+  buildExceptionAnalysisExcelBuffer,
+  buildItcAnalysisExcelBuffer,
+  type ExceptionExportPayload,
+  type ItcExportPayload,
+} from './server/gstAnalyticsExport';
+import {
+  buildSampleGstr1Pair,
+  runGstr1ReconciliationEngine,
+} from './server/gstr1ReconciliationEngine';
+import {
+  buildGstr1ReconciliationExcelBuffer,
+  buildGstr3bComparisonExcelBuffer,
+  type Gstr3bExportPayload,
+} from './server/gstReturnComparisonExport';
+import {
+  ALLOWED_GST_REPORT_KINDS,
+  buildBrandedGstReportExcelBuffer,
+  buildBrandedGstReportPdfBuffer,
+  detectSafeImageBuffer,
+  type ResolvedImageAsset,
+} from './server/gstReportExportEngine';
+import { runGstAiAssistant } from './server/gstAiAssistant';
+import type {
+  GstInvoiceRecord,
+  GstMatchCorrection,
+  GstNormalizedRowPreview,
+  Gstr1ReconciliationResult,
+  Gstr1ReconciliationRules,
+  GstReconciliationResult,
+  GstReconciliationRules,
+  GstReportExportPayload,
+} from './src/types/index.js';
 
 const PORT = Number(process.env.PORT) || 3000;
 const ROOT_DIR = process.cwd();
@@ -22,6 +69,8 @@ const TOTP_STORE_FILE = path.resolve(METADATA_DIR, 'totp_store.json');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 fs.mkdirSync(METADATA_DIR, { recursive: true });
 fs.mkdirSync(BACKUPS_DIR, { recursive: true });
+
+const gstImportManager = new GstImportManager(DATA_DIR);
 
 // Load public Firebase Web API key for token verification via Firebase Auth REST API
 interface FirebaseAppletConfig {
@@ -1942,6 +1991,822 @@ async function startServer() {
     }
     res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
     res.sendFile(resolved);
+  });
+
+  // --------------------------------------------------------------------------
+  // B1 & B2: GST CLIENT PROFILE EXCEL & GST DATA IMPORT / BACKGROUND JOBS
+  // --------------------------------------------------------------------------
+
+  const gstMultiUpload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 25 * 1024 * 1024, files: 10 },
+    fileFilter: (_req, file, cb) => {
+      const ext = path.extname(file.originalname).toLowerCase();
+      if (['.xlsx', '.xls', '.csv', '.json'].includes(ext)) {
+        cb(null, true);
+      } else {
+        cb(new Error(`Unsupported GST file format "${ext}". Upload Excel (.xlsx), CSV (.csv), or GSTN JSON (.json).`));
+      }
+    },
+  });
+
+  const VALID_GST_DATASETS = new Set<ServerGstDatasetType>([
+    'gstr_2b',
+    'gstr_2a',
+    'purchase_register',
+    'sales_register',
+    'gstr_1',
+    'gstr_3b',
+    'cdn_notes',
+    'e_invoice',
+    'other_export',
+  ]);
+
+  app.get('/api/gst/clients/excel-template', requireAuth, async (_req: AuthedRequest, res: Response) => {
+    try {
+      const buf = await buildGstClientExcelTemplateBuffer();
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader('Content-Disposition', 'attachment; filename="LedgerAxis_GST_Clients_Template.xlsx"');
+      res.send(buf);
+    } catch (err) {
+      console.error('GST client template error:', err);
+      res.status(500).json({ error: 'Failed to generate GST client Excel template.' });
+    }
+  });
+
+  app.post('/api/gst/clients/import-excel', requireAuth, (req: AuthedRequest, res: Response) => {
+    gstMultiUpload.single('file')(req, res, async (uploadErr) => {
+      if (uploadErr) {
+        res.status(400).json({ error: uploadErr.message || 'Excel upload failed.' });
+        return;
+      }
+      if (!req.file) {
+        res.status(400).json({ error: 'No Excel file uploaded.' });
+        return;
+      }
+      try {
+        const rows = await parseGstClientExcelBuffer(req.file.buffer);
+        res.json({ totalRows: rows.length, rows });
+      } catch (err) {
+        res.status(400).json({
+          error: err instanceof Error ? err.message : 'Failed to parse GST client Excel file.',
+        });
+      }
+    });
+  });
+
+  app.get('/api/gst/sample-file/:datasetType', requireAuth, async (req: AuthedRequest, res: Response) => {
+    const rawType = String(req.params.datasetType || 'purchase_register') as ServerGstDatasetType;
+    const safeType: ServerGstDatasetType = VALID_GST_DATASETS.has(rawType) ? rawType : 'purchase_register';
+    try {
+      const sample = await generateSampleGstFile(safeType);
+      res.setHeader('Content-Type', sample.mimeType);
+      res.setHeader('Content-Disposition', `attachment; filename="${sample.fileName}"`);
+      res.send(sample.buffer);
+    } catch (err) {
+      console.error('Sample GST file error:', err);
+      res.status(500).json({ error: 'Failed to generate sample GST file.' });
+    }
+  });
+
+  app.post('/api/gst/preview', requireAuth, (req: AuthedRequest, res: Response) => {
+    gstMultiUpload.array('files', 10)(req, res, async (uploadErr) => {
+      if (uploadErr) {
+        res.status(400).json({ error: uploadErr.message || 'File upload error.' });
+        return;
+      }
+      const files = (req.files as Express.Multer.File[]) || [];
+      if (files.length === 0) {
+        res.status(400).json({ error: 'Select at least one Excel, CSV, or GSTN JSON file.' });
+        return;
+      }
+
+      const uid = req.user!.uid;
+      const results = [];
+      const errors: Array<{ fileName: string; error: string }> = [];
+
+      for (const f of files) {
+        try {
+          const staged = await gstImportManager.stageUploadedFile(f.buffer, f.originalname, uid);
+          results.push(staged);
+        } catch (err) {
+          errors.push({
+            fileName: f.originalname,
+            error: err instanceof Error ? err.message : 'Failed to parse file.',
+          });
+        }
+      }
+
+      res.json({ files: results, errors });
+    });
+  });
+
+  app.post('/api/gst/revalidate', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const { stagedId, columnMapping, datasetType } = req.body as {
+        stagedId?: string;
+        columnMapping?: Record<string, string>;
+        datasetType?: ServerGstDatasetType;
+      };
+      if (!stagedId || typeof stagedId !== 'string') {
+        res.status(400).json({ error: 'stagedId is required.' });
+        return;
+      }
+      const safeType: ServerGstDatasetType =
+        datasetType && VALID_GST_DATASETS.has(datasetType) ? datasetType : 'other_export';
+      const safeMapping: Record<string, string> = {};
+      if (columnMapping && typeof columnMapping === 'object') {
+        for (const [k, v] of Object.entries(columnMapping)) {
+          if (typeof v === 'string' && v.trim()) safeMapping[k.slice(0, 40)] = v.slice(0, 120);
+        }
+      }
+      const updated = await gstImportManager.revalidateStagedFile(
+        stagedId,
+        req.user!.uid,
+        safeMapping,
+        safeType
+      );
+      res.json(updated);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to revalidate file.',
+      });
+    }
+  });
+
+  app.post('/api/gst/jobs/start', requireAuth, (req: AuthedRequest, res: Response) => {
+    try {
+      const {
+        stagedId,
+        clientId,
+        clientName,
+        gstin,
+        financialYear,
+        returnPeriod,
+        datasetType,
+        columnMapping,
+        templateName,
+      } = req.body as {
+        stagedId?: string;
+        clientId?: string;
+        clientName?: string;
+        gstin?: string;
+        financialYear?: string;
+        returnPeriod?: string;
+        datasetType?: ServerGstDatasetType;
+        columnMapping?: Record<string, string>;
+        templateName?: string;
+      };
+
+      if (!stagedId || !clientId || !clientName || !financialYear || !returnPeriod) {
+        res.status(400).json({ error: 'Missing required job parameters.' });
+        return;
+      }
+      const safeType: ServerGstDatasetType =
+        datasetType && VALID_GST_DATASETS.has(datasetType) ? datasetType : 'other_export';
+      const safeMapping: Record<string, string> = {};
+      if (columnMapping && typeof columnMapping === 'object') {
+        for (const [k, v] of Object.entries(columnMapping)) {
+          if (typeof v === 'string' && v.trim()) safeMapping[k.slice(0, 40)] = v.slice(0, 120);
+        }
+      }
+
+      const job = gstImportManager.startBackgroundJob({
+        stagedId,
+        clientId: String(clientId).slice(0, 128),
+        clientName: String(clientName).slice(0, 160),
+        gstin: String(gstin || '').slice(0, 20),
+        financialYear: String(financialYear).slice(0, 16),
+        returnPeriod: String(returnPeriod).slice(0, 32),
+        datasetType: safeType,
+        columnMapping: safeMapping,
+        templateName: String(templateName || '').slice(0, 160),
+        uid: req.user!.uid,
+      });
+
+      res.status(202).json(job);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Failed to start background GST import job.',
+      });
+    }
+  });
+
+  app.get('/api/gst/jobs', requireAuth, (req: AuthedRequest, res: Response) => {
+    res.json({ jobs: gstImportManager.listJobs(req.user!.uid) });
+  });
+
+  app.get('/api/gst/jobs/:jobId', requireAuth, (req: AuthedRequest, res: Response) => {
+    const job = gstImportManager.getJob(String(req.params.jobId || ''), req.user!.uid);
+    if (!job) {
+      res.status(404).json({ error: 'Background import job not found.' });
+      return;
+    }
+    res.json(job);
+  });
+
+  app.get('/api/gst/jobs/:jobId/failed-csv', requireAuth, (req: AuthedRequest, res: Response) => {
+    const job = gstImportManager.getJob(String(req.params.jobId || ''), req.user!.uid);
+    if (!job || !job.failedCsvPath) {
+      res.status(404).json({ error: 'No failed-rows report available for this job.' });
+      return;
+    }
+    const resolved = gstImportManager.resolveConfinedPath('jobs', job.failedCsvPath);
+    if (!resolved || !fs.existsSync(resolved)) {
+      res.status(404).json({ error: 'Failed-rows CSV file not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="FailedRows_${job.jobId}.csv"`);
+    res.sendFile(resolved);
+  });
+
+  app.get('/api/gst/jobs/:jobId/normalized-json', requireAuth, (req: AuthedRequest, res: Response) => {
+    const job = gstImportManager.getJob(String(req.params.jobId || ''), req.user!.uid);
+    if (!job || !job.normalizedJsonPath) {
+      res.status(404).json({ error: 'No normalized dataset available for this job.' });
+      return;
+    }
+    const resolved = gstImportManager.resolveConfinedPath('jobs', job.normalizedJsonPath);
+    if (!resolved || !fs.existsSync(resolved)) {
+      res.status(404).json({ error: 'Normalized dataset file not found.' });
+      return;
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="Normalized_${job.datasetType}_${job.jobId}.json"`);
+    res.sendFile(resolved);
+  });
+
+  // --------------------------------------------------------------------------
+  // B3 & B4: GSTR-2B VS PURCHASE REGISTER INTELLIGENT RECONCILIATION
+  // --------------------------------------------------------------------------
+  app.post('/api/gst/reconcile', requireAuth, (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        clientId?: string;
+        gstin?: string;
+        financialYear?: string;
+        returnPeriod?: string;
+        portalBatchIds?: string[];
+        booksBatchIds?: string[];
+        portalJobIds?: string[];
+        booksJobIds?: string[];
+        portalFallbackRows?: GstNormalizedRowPreview[];
+        booksFallbackRows?: GstNormalizedRowPreview[];
+        useSampleDataset?: boolean;
+        rules?: Partial<GstReconciliationRules>;
+        savedCorrections?: GstMatchCorrection[];
+      };
+
+      const loadRowsFromJobs = (jobIds: string[], fallback: GstNormalizedRowPreview[]): GstNormalizedRowPreview[] => {
+        const loaded: GstNormalizedRowPreview[] = [];
+        for (const rawId of (jobIds || []).slice(0, 10)) {
+          const cleanId = String(rawId || '').trim();
+          if (!cleanId) continue;
+          const job = gstImportManager.getJob(cleanId, req.user!.uid);
+          if (!job || !job.normalizedJsonPath) continue;
+          const resolved = gstImportManager.resolveConfinedPath('jobs', job.normalizedJsonPath);
+          if (!resolved || !fs.existsSync(resolved)) continue;
+          try {
+            const parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+            if (Array.isArray(parsed)) {
+              loaded.push(...(parsed as GstNormalizedRowPreview[]).slice(0, 20000));
+            }
+          } catch {
+            // Skip unreadable file and rely on fallback
+          }
+        }
+        if (loaded.length > 0) return loaded;
+        return Array.isArray(fallback) ? fallback.slice(0, 5000) : [];
+      };
+
+      let portalInputRows: GstNormalizedRowPreview[] = [];
+      let booksInputRows: GstNormalizedRowPreview[] = [];
+
+      if (body.useSampleDataset) {
+        const sample = buildSampleReconciliationPair();
+        portalInputRows = sample.portalRows;
+        booksInputRows = sample.booksRows;
+      } else {
+        portalInputRows = loadRowsFromJobs(body.portalJobIds || [], body.portalFallbackRows || []);
+        booksInputRows = loadRowsFromJobs(body.booksJobIds || [], body.booksFallbackRows || []);
+      }
+
+      if (portalInputRows.length === 0 && booksInputRows.length === 0) {
+        res.status(400).json({
+          error:
+            'No GSTR-2B or Purchase Register rows available to reconcile. Import files in GST Data Import or run the sample reconciliation dataset.',
+        });
+        return;
+      }
+
+      const result = runGstReconciliationEngine({
+        clientId: String(body.clientId || '').slice(0, 128),
+        gstin: String(body.gstin || '').slice(0, 20).toUpperCase(),
+        financialYear: String(body.financialYear || '2026-27').slice(0, 16),
+        returnPeriod: String(body.returnPeriod || 'April').slice(0, 32),
+        portalBatchIds: Array.isArray(body.portalBatchIds) ? body.portalBatchIds.slice(0, 10) : [],
+        booksBatchIds: Array.isArray(body.booksBatchIds) ? body.booksBatchIds.slice(0, 10) : [],
+        portalInputRows,
+        booksInputRows,
+        rules: body.rules,
+        savedCorrections: Array.isArray(body.savedCorrections)
+          ? body.savedCorrections.slice(0, 500)
+          : [],
+      });
+
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to run GST reconciliation.',
+      });
+    }
+  });
+
+  app.post('/api/gst/reconcile/manual-match', requireAuth, (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        portalRows?: GstInvoiceRecord[];
+        booksRows?: GstInvoiceRecord[];
+        rules?: Partial<GstReconciliationRules>;
+        note?: string;
+      };
+      const portalRows = Array.isArray(body.portalRows) ? body.portalRows.slice(0, 10) : [];
+      const booksRows = Array.isArray(body.booksRows) ? body.booksRows.slice(0, 10) : [];
+      if (portalRows.length === 0 || booksRows.length === 0) {
+        res.status(400).json({ error: 'Select at least one GSTR-2B invoice and one Purchase Register invoice.' });
+        return;
+      }
+
+      const relationType =
+        portalRows.length === 1 && booksRows.length === 1
+          ? '1:1'
+          : portalRows.length === 1 && booksRows.length > 1
+          ? '1:N'
+          : 'N:1';
+
+      const item = buildReconciledPair({
+        id: `man_${crypto.randomBytes(4).toString('hex')}`,
+        portalRows,
+        booksRows,
+        strategy: 'manual_match',
+        relationType,
+        rules: { ...DEFAULT_ENGINE_RULES, ...(body.rules || {}) },
+        customNote: String(body.note || '').slice(0, 300),
+      });
+
+      res.json({ item });
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to link selected invoices.',
+      });
+    }
+  });
+
+  app.post('/api/gst/reconcile/export-excel', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        result?: GstReconciliationResult;
+        clientName?: string;
+      };
+      if (!body.result || !Array.isArray(body.result.items)) {
+        res.status(400).json({ error: 'Reconciliation result payload is required.' });
+        return;
+      }
+      const safeName = String(body.clientName || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+      const buf = await buildReconciliationExcelBuffer(
+        body.result,
+        String(body.clientName || 'GST Client').slice(0, 160)
+      );
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="GSTR2B_Recon_${safeName}_${body.result.returnPeriod || 'Period'}.xlsx"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to generate Excel reconciliation report.',
+      });
+    }
+  });
+
+  app.post('/api/gst/exceptions/export-excel', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as Partial<ExceptionExportPayload>;
+      if (!Array.isArray(body.classificationSummary)) {
+        res.status(400).json({ error: 'Exception analysis payload is required.' });
+        return;
+      }
+      const safeName = String(body.clientName || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+      const safePeriod = String(body.returnPeriod || 'Period').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24);
+      const buf = await buildExceptionAnalysisExcelBuffer({
+        clientName: String(body.clientName || 'GST Client').slice(0, 160),
+        gstin: String(body.gstin || '').slice(0, 20),
+        financialYear: String(body.financialYear || '2026-27').slice(0, 16),
+        returnPeriod: safePeriod,
+        classificationSummary: body.classificationSummary.slice(0, 20),
+        supplierSummary: Array.isArray(body.supplierSummary) ? body.supplierSummary.slice(0, 2000) : [],
+        invoiceExceptions: Array.isArray(body.invoiceExceptions) ? body.invoiceExceptions.slice(0, 5000) : [],
+        monthSummary: Array.isArray(body.monthSummary) ? body.monthSummary.slice(0, 120) : [],
+        taxRateSummary: Array.isArray(body.taxRateSummary) ? body.taxRateSummary.slice(0, 30) : [],
+        taxHeadSummary: Array.isArray(body.taxHeadSummary) ? body.taxHeadSummary.slice(0, 10) : [],
+        followUps: Array.isArray(body.followUps) ? body.followUps.slice(0, 2000) : [],
+      });
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="GSTR2B_Exceptions_${safeName}_${safePeriod}.xlsx"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to export exception analysis report.',
+      });
+    }
+  });
+
+  app.post('/api/gst/itc/export-excel', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as Partial<ItcExportPayload>;
+      if (!Array.isArray(body.categorizedRows)) {
+        res.status(400).json({ error: 'ITC analysis payload is required.' });
+        return;
+      }
+      const safeName = String(body.clientName || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+      const safePeriod = String(body.returnPeriod || 'Period').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24);
+      const buf = await buildItcAnalysisExcelBuffer({
+        clientName: String(body.clientName || 'GST Client').slice(0, 160),
+        gstin: String(body.gstin || '').slice(0, 20),
+        financialYear: String(body.financialYear || '2026-27').slice(0, 16),
+        returnPeriod: safePeriod,
+        totals: body.totals && typeof body.totals === 'object' ? body.totals : {},
+        categorizedRows: body.categorizedRows.slice(0, 5000),
+        supplierItcSummary: Array.isArray(body.supplierItcSummary) ? body.supplierItcSummary.slice(0, 2000) : [],
+        monthlyMovement: Array.isArray(body.monthlyMovement) ? body.monthlyMovement.slice(0, 120) : [],
+        adjustments: Array.isArray(body.adjustments) ? body.adjustments.slice(0, 2000) : [],
+        clarifications: Array.isArray(body.clarifications) ? body.clarifications.slice(0, 2000) : [],
+      });
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="GST_ITC_Analysis_${safeName}_${safePeriod}.xlsx"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to export ITC analysis report.',
+      });
+    }
+  });
+
+  app.post('/api/gst/gstr1/reconcile', requireAuth, (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        clientId?: string;
+        gstin?: string;
+        financialYear?: string;
+        returnPeriod?: string;
+        gstr1BatchIds?: string[];
+        salesBatchIds?: string[];
+        gstr1JobIds?: string[];
+        salesJobIds?: string[];
+        gstr1FallbackRows?: GstNormalizedRowPreview[];
+        salesFallbackRows?: GstNormalizedRowPreview[];
+        useSampleDataset?: boolean;
+        rules?: Partial<Gstr1ReconciliationRules>;
+      };
+
+      let gstr1Rows: GstNormalizedRowPreview[] = [];
+      let salesRows: GstNormalizedRowPreview[] = [];
+
+      const loadRowsFromJobs = (
+        jobIds: string[],
+        fallback: GstNormalizedRowPreview[]
+      ): GstNormalizedRowPreview[] => {
+        const loaded: GstNormalizedRowPreview[] = [];
+        for (const rawId of (jobIds || []).slice(0, 20)) {
+          const cleanId = String(rawId || '').trim();
+          if (!cleanId) continue;
+          const job = gstImportManager.getJob(cleanId, req.user!.uid);
+          if (!job || !job.normalizedJsonPath) continue;
+          const resolved = gstImportManager.resolveConfinedPath('jobs', job.normalizedJsonPath);
+          if (!resolved || !fs.existsSync(resolved)) continue;
+          try {
+            const parsed = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+            if (Array.isArray(parsed)) {
+              loaded.push(...(parsed as GstNormalizedRowPreview[]).slice(0, 20000));
+            }
+          } catch {
+            // Skip unreadable file and rely on fallback rows
+          }
+        }
+        if (loaded.length > 0) return loaded;
+        return Array.isArray(fallback) ? fallback.slice(0, 5000) : [];
+      };
+
+      if (body.useSampleDataset) {
+        const sample = buildSampleGstr1Pair();
+        gstr1Rows = sample.gstr1Rows;
+        salesRows = sample.salesRows;
+      } else {
+        gstr1Rows = loadRowsFromJobs(body.gstr1JobIds || [], body.gstr1FallbackRows || []);
+        salesRows = loadRowsFromJobs(body.salesJobIds || [], body.salesFallbackRows || []);
+      }
+
+      if (gstr1Rows.length === 0 && salesRows.length === 0) {
+        res.status(400).json({
+          error:
+            'No GSTR-1 or Sales Register rows found. Upload datasets in GST Data Import or run with the sample dataset.',
+        });
+        return;
+      }
+
+      const result = runGstr1ReconciliationEngine({
+        clientId: String(body.clientId || 'sample').slice(0, 128),
+        gstin: String(body.gstin || '').slice(0, 20),
+        financialYear: String(body.financialYear || '2026-27').slice(0, 16),
+        returnPeriod: String(body.returnPeriod || '2026-04').slice(0, 32),
+        gstr1BatchIds: Array.isArray(body.gstr1BatchIds) ? body.gstr1BatchIds.slice(0, 20) : [],
+        salesBatchIds: Array.isArray(body.salesBatchIds) ? body.salesBatchIds.slice(0, 20) : [],
+        gstr1InputRows: gstr1Rows.slice(0, 5000),
+        salesInputRows: salesRows.slice(0, 5000),
+        rules: body.rules,
+      });
+
+      res.json(result);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'GSTR-1 reconciliation failed.',
+      });
+    }
+  });
+
+  app.post('/api/gst/gstr1/export-excel', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        clientName?: string;
+        result?: Gstr1ReconciliationResult;
+      };
+      if (!body.result || !Array.isArray(body.result.items)) {
+        res.status(400).json({ error: 'GSTR-1 reconciliation result is required.' });
+        return;
+      }
+      const safeName = String(body.clientName || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+      const safePeriod = String(body.result.returnPeriod || 'Period').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24);
+      const buf = await buildGstr1ReconciliationExcelBuffer({
+        clientName: String(body.clientName || 'GST Client').slice(0, 160),
+        result: {
+          ...body.result,
+          items: body.result.items.slice(0, 5000),
+          b2cSummary: Array.isArray(body.result.b2cSummary) ? body.result.b2cSummary.slice(0, 500) : [],
+          hsnSummary: Array.isArray(body.result.hsnSummary) ? body.result.hsnSummary.slice(0, 2000) : [],
+          monthSummary: Array.isArray(body.result.monthSummary) ? body.result.monthSummary.slice(0, 60) : [],
+          taxHeadSummary: Array.isArray(body.result.taxHeadSummary) ? body.result.taxHeadSummary.slice(0, 10) : [],
+        },
+      });
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="GSTR1_Sales_Recon_${safeName}_${safePeriod}.xlsx"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to export GSTR-1 reconciliation workbook.',
+      });
+    }
+  });
+
+  app.post('/api/gst/gstr3b/export-excel', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as Partial<Gstr3bExportPayload>;
+      if (!Array.isArray(body.outwardComparisonRows) || !Array.isArray(body.itcComparisonRows)) {
+        res.status(400).json({ error: 'GSTR-3B comparison payload is required.' });
+        return;
+      }
+      const safeName = String(body.clientName || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 48);
+      const safePeriod = String(body.returnPeriod || 'Period').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 24);
+      const buf = await buildGstr3bComparisonExcelBuffer({
+        clientName: String(body.clientName || 'GST Client').slice(0, 160),
+        gstin: String(body.gstin || '').slice(0, 20),
+        financialYear: String(body.financialYear || '2026-27').slice(0, 16),
+        returnPeriod: safePeriod,
+        outwardComparisonRows: body.outwardComparisonRows.slice(0, 20),
+        itcComparisonRows: body.itcComparisonRows.slice(0, 20),
+        utilizationRows: Array.isArray(body.utilizationRows) ? body.utilizationRows.slice(0, 20) : [],
+        previousMonthRows: Array.isArray(body.previousMonthRows) ? body.previousMonthRows.slice(0, 30) : [],
+        exceptions: Array.isArray(body.exceptions) ? body.exceptions.slice(0, 500) : [],
+      });
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="GSTR3B_Comparison_${safeName}_${safePeriod}.xlsx"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to export GSTR-3B comparison workbook.',
+      });
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // FEATURE 9 & 10: BRANDED GST REPORTS (PDF/EXCEL) & SUPPLIER MISMATCH PACKS
+  // --------------------------------------------------------------------------
+  const resolveSafeBrandingImage = (storagePath: string): ResolvedImageAsset | null => {
+    const raw = String(storagePath || '').trim();
+    if (!raw || raw.length > 260) return null;
+    const resolved = resolveConfinedPath(raw);
+    if (!resolved || !fs.existsSync(resolved)) return null;
+    try {
+      const stat = fs.statSync(resolved);
+      if (!stat.isFile() || stat.size < 16 || stat.size > 2 * 1024 * 1024) return null;
+      const buf = fs.readFileSync(resolved);
+      const ext = detectSafeImageBuffer(buf);
+      if (!ext) return null;
+      return { buffer: buf, ext };
+    } catch {
+      return null;
+    }
+  };
+
+  app.post('/api/gst/reports/export-pdf', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const payload = (req.body || {}) as Partial<GstReportExportPayload>;
+      if (!payload.reportKind || !ALLOWED_GST_REPORT_KINDS.has(payload.reportKind)) {
+        res.status(400).json({ error: 'Invalid or missing GST report type.' });
+        return;
+      }
+      if (!Array.isArray(payload.sections)) {
+        res.status(400).json({ error: 'Report sections payload is required.' });
+        return;
+      }
+
+      const safeClient = String(payload.client?.name || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+      const safeKind = String(payload.reportKind).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36);
+      const safePeriod = String(payload.returnPeriod || 'Period').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 20);
+
+      const buf = await buildBrandedGstReportPdfBuffer(
+        payload as GstReportExportPayload,
+        resolveSafeBrandingImage
+      );
+
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="GST_${safeKind}_${safeClient}_${safePeriod}.pdf"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to generate branded GST PDF report.',
+      });
+    }
+  });
+
+  app.post('/api/gst/reports/export-excel', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const payload = (req.body || {}) as Partial<GstReportExportPayload>;
+      if (!payload.reportKind || !ALLOWED_GST_REPORT_KINDS.has(payload.reportKind)) {
+        res.status(400).json({ error: 'Invalid or missing GST report type.' });
+        return;
+      }
+      if (!Array.isArray(payload.sections)) {
+        res.status(400).json({ error: 'Report sections payload is required.' });
+        return;
+      }
+
+      const safeClient = String(payload.client?.name || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+      const safeKind = String(payload.reportKind).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 36);
+      const safePeriod = String(payload.returnPeriod || 'Period').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 20);
+
+      const buf = await buildBrandedGstReportExcelBuffer(
+        payload as GstReportExportPayload,
+        resolveSafeBrandingImage
+      );
+
+      res.setHeader(
+        'Content-Type',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      );
+      res.setHeader(
+        'Content-Disposition',
+        `attachment; filename="GST_${safeKind}_${safeClient}_${safePeriod}.xlsx"`
+      );
+      res.send(buf);
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to generate branded GST Excel report.',
+      });
+    }
+  });
+
+  app.post('/api/gst/supplier-followup/export-pack', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        format?: 'pdf' | 'excel';
+        supplierName?: string;
+        payload?: Partial<GstReportExportPayload>;
+      };
+      const format = body.format === 'excel' ? 'excel' : 'pdf';
+      const payload = body.payload;
+      if (!payload || !Array.isArray(payload.sections)) {
+        res.status(400).json({ error: 'Supplier mismatch pack payload is required.' });
+        return;
+      }
+
+      const normalizedPayload: GstReportExportPayload = {
+        ...(payload as GstReportExportPayload),
+        reportKind: 'supplier_mismatch',
+      };
+
+      const safeSupplier = String(body.supplierName || 'Supplier').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 40);
+      const safePeriod = String(payload.returnPeriod || 'Period').replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 20);
+
+      if (format === 'excel') {
+        const buf = await buildBrandedGstReportExcelBuffer(normalizedPayload, resolveSafeBrandingImage);
+        res.setHeader(
+          'Content-Type',
+          'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+        );
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="Supplier_Mismatch_Pack_${safeSupplier}_${safePeriod}.xlsx"`
+        );
+        res.send(buf);
+      } else {
+        const buf = await buildBrandedGstReportPdfBuffer(normalizedPayload, resolveSafeBrandingImage);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader(
+          'Content-Disposition',
+          `attachment; filename="Supplier_Mismatch_Pack_${safeSupplier}_${safePeriod}.pdf"`
+        );
+        res.send(buf);
+      }
+    } catch (err) {
+      res.status(500).json({
+        error: err instanceof Error ? err.message : 'Failed to export supplier mismatch pack.',
+      });
+    }
+  });
+
+  // --------------------------------------------------------------------------
+  // FEATURE 11: AI-POWERED GST ASSISTANT (SERVER-SIDE GEMINI PROXY)
+  // --------------------------------------------------------------------------
+  app.post('/api/gst/ai-assistant', requireAuth, async (req: AuthedRequest, res: Response) => {
+    try {
+      const body = (req.body || {}) as {
+        question?: string;
+        conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
+        contextSnapshot?: Record<string, unknown>;
+      };
+
+      const question = typeof body.question === 'string' ? body.question.trim() : '';
+      if (!question || question.length > 1500) {
+        res.status(400).json({
+          error: 'Please enter a valid GST question (1 to 1,500 characters).',
+        });
+        return;
+      }
+
+      const ai = getGeminiClient();
+      const result = await runGstAiAssistant({
+        ai,
+        question,
+        conversationHistory: body.conversationHistory,
+        contextSnapshot: body.contextSnapshot,
+      });
+
+      res.json(result);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'GST AI assistant failed.';
+      const status =
+        message.includes('Settings > Secrets')
+          ? 503
+          : message.includes('rate limit')
+          ? 429
+          : 500;
+      res.status(status).json({ error: message });
+    }
   });
 
   // --------------------------------------------------------------------------

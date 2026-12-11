@@ -1,5 +1,22 @@
 import { auth } from './firebase';
-import type { AiDocumentAnalysis } from '../types';
+import type {
+  AiDocumentAnalysis,
+  GstDatasetType,
+  GstFailedRowSummary,
+  GstInvoiceRecord,
+  GstMatchCorrection,
+  GstNormalizedRowPreview,
+  Gstr1ReconciliationResult,
+  Gstr1ReconciliationRules,
+  GstReconciledItem,
+  GstReconciliationResult,
+  GstReconciliationRules,
+  GstAiAssistantResponse,
+  GstAiChatTurn,
+  GstAiContextSnapshot,
+  GstRegistration,
+  GstReportExportPayload,
+} from '../types';
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
   const user = auth.currentUser;
@@ -511,5 +528,606 @@ export async function downloadFirmBackup(fileName: string): Promise<void> {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 5000);
 }
+
+// ============================================================================
+// B1 & B2: GST CLIENT EXCEL & GST DATA IMPORT / BACKGROUND JOBS API
+// ============================================================================
+
+
+export interface ImportedGstClientExcelRow {
+  rowNumber: number;
+  legalName: string;
+  tradeName: string;
+  entityType: 'Individual' | 'Proprietorship' | 'Partnership' | 'LLP' | 'Company';
+  pan: string;
+  gstRegistrations: GstRegistration[];
+  state: string;
+  natureOfBusiness: string;
+  primaryEmail: string;
+  phone: string;
+  city: string;
+  responsibleCaName: string;
+  validationErrors: string[];
+}
+
+export async function downloadGstClientExcelTemplate(): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/clients/excel-template', { headers });
+  if (!resp.ok) throw new Error('Failed to download GST client Excel template.');
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'LedgerAxis_GST_Clients_Template.xlsx';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function parseGstClientExcelImport(
+  file: File
+): Promise<{ totalRows: number; rows: ImportedGstClientExcelRow[] }> {
+  const headers = await getAuthHeaders();
+  const formData = new FormData();
+  formData.append('file', file);
+  const resp = await fetch('/api/gst/clients/import-excel', {
+    method: 'POST',
+    headers,
+    body: formData,
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Excel import failed' }));
+    throw new Error(err.error || 'Failed to parse GST client Excel file.');
+  }
+  return (await resp.json()) as { totalRows: number; rows: ImportedGstClientExcelRow[] };
+}
+
+export async function downloadSampleGstFile(datasetType: GstDatasetType): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch(`/api/gst/sample-file/${encodeURIComponent(datasetType)}`, { headers });
+  if (!resp.ok) throw new Error('Failed to download sample GST file.');
+  const cd = resp.headers.get('Content-Disposition') || '';
+  const match = cd.match(/filename="([^"]+)"/);
+  const fileName = match?.[1] || `Sample_${datasetType}.csv`;
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = fileName;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export interface StagedGstFilePreview {
+  stagedId: string;
+  fileName: string;
+  fileFormat: 'xlsx' | 'csv' | 'json';
+  fileSize: number;
+  fileSha256: string;
+  storagePath: string;
+  detectedDatasetType: GstDatasetType;
+  detectedGstin: string;
+  detectedPeriod: string;
+  headers: string[];
+  autoColumnMapping: Record<string, string>;
+  totalRows: number;
+  validRows: number;
+  failedRowsCount: number;
+  duplicateRowsCount: number;
+  totals: {
+    taxableValue: number;
+    igst: number;
+    cgst: number;
+    sgst: number;
+    cess: number;
+    totalValue: number;
+  };
+  sampleRawRows: Array<Record<string, string>>;
+  previewValidRows: GstNormalizedRowPreview[];
+  previewFailedRows: GstFailedRowSummary[];
+  createdAt: string;
+}
+
+export async function uploadAndPreviewGstFiles(files: File[]): Promise<{
+  files: StagedGstFilePreview[];
+  errors: Array<{ fileName: string; error: string }>;
+}> {
+  const headers = await getAuthHeaders();
+  const formData = new FormData();
+  for (const f of files) {
+    formData.append('files', f);
+  }
+  const resp = await fetch('/api/gst/preview', {
+    method: 'POST',
+    headers,
+    body: formData,
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Preview failed' }));
+    throw new Error(err.error || 'Failed to parse and preview uploaded GST files.');
+  }
+  return (await resp.json()) as {
+    files: StagedGstFilePreview[];
+    errors: Array<{ fileName: string; error: string }>;
+  };
+}
+
+export async function revalidateStagedGstFile(params: {
+  stagedId: string;
+  columnMapping: Record<string, string>;
+  datasetType: GstDatasetType;
+}): Promise<StagedGstFilePreview> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/revalidate', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Revalidation failed' }));
+    throw new Error(err.error || 'Failed to revalidate column mapping.');
+  }
+  return (await resp.json()) as StagedGstFilePreview;
+}
+
+export interface GstBackgroundJobState {
+  jobId: string;
+  stagedId: string;
+  clientId: string;
+  clientName: string;
+  gstin: string;
+  financialYear: string;
+  returnPeriod: string;
+  datasetType: GstDatasetType;
+  fileName: string;
+  fileFormat: 'xlsx' | 'csv' | 'json';
+  fileSize: number;
+  fileSha256: string;
+  storagePath: string;
+  templateName: string;
+  columnMapping: Record<string, string>;
+  stage: 'queued' | 'parsing' | 'validating' | 'finalizing' | 'completed' | 'completed_with_errors' | 'failed';
+  progressPct: number;
+  processedRows: number;
+  totalRows: number;
+  validRows: number;
+  failedRowsCount: number;
+  duplicateRowsCount: number;
+  totals: {
+    taxableValue: number;
+    igst: number;
+    cgst: number;
+    sgst: number;
+    cess: number;
+    totalValue: number;
+  };
+  validRowSamples: GstNormalizedRowPreview[];
+  failedRowSamples: GstFailedRowSummary[];
+  failedCsvPath: string;
+  normalizedJsonPath: string;
+  errorMessage: string;
+  createdAt: string;
+  completedAt: string;
+}
+
+export async function startGstBackgroundJob(params: {
+  stagedId: string;
+  clientId: string;
+  clientName: string;
+  gstin: string;
+  financialYear: string;
+  returnPeriod: string;
+  datasetType: GstDatasetType;
+  columnMapping: Record<string, string>;
+  templateName: string;
+}): Promise<GstBackgroundJobState> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/jobs/start', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Job start failed' }));
+    throw new Error(err.error || 'Failed to start GST background import job.');
+  }
+  return (await resp.json()) as GstBackgroundJobState;
+}
+
+export async function fetchGstBackgroundJob(jobId: string): Promise<GstBackgroundJobState> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch(`/api/gst/jobs/${encodeURIComponent(jobId)}`, { headers });
+  if (!resp.ok) throw new Error('Failed to fetch background job status.');
+  return (await resp.json()) as GstBackgroundJobState;
+}
+
+export async function listGstBackgroundJobs(): Promise<GstBackgroundJobState[]> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/jobs', { headers });
+  if (!resp.ok) return [];
+  const data = (await resp.json()) as { jobs: GstBackgroundJobState[] };
+  return data.jobs || [];
+}
+
+export async function downloadGstJobFailedCsv(jobId: string): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch(`/api/gst/jobs/${encodeURIComponent(jobId)}/failed-csv`, { headers });
+  if (!resp.ok) throw new Error('Failed rows report not available for this import.');
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `FailedRows_${jobId}.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function downloadGstJobNormalizedJson(jobId: string): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch(`/api/gst/jobs/${encodeURIComponent(jobId)}/normalized-json`, { headers });
+  if (!resp.ok) throw new Error('Normalized dataset not available for this import.');
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `Normalized_${jobId}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+// ============================================================================
+// B3 & B4: GSTR-2B VS PURCHASE REGISTER RECONCILIATION API
+// ============================================================================
+
+export async function runGstReconciliationApi(params: {
+  clientId: string;
+  gstin: string;
+  financialYear: string;
+  returnPeriod: string;
+  portalBatchIds: string[];
+  booksBatchIds: string[];
+  portalJobIds: string[];
+  booksJobIds: string[];
+  portalFallbackRows: GstNormalizedRowPreview[];
+  booksFallbackRows: GstNormalizedRowPreview[];
+  useSampleDataset?: boolean;
+  rules: GstReconciliationRules;
+  savedCorrections: GstMatchCorrection[];
+}): Promise<GstReconciliationResult> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/reconcile', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Reconciliation failed' }));
+    throw new Error(err.error || 'Failed to run GSTR-2B vs Purchase Register reconciliation.');
+  }
+  return (await resp.json()) as GstReconciliationResult;
+}
+
+export async function buildManualGstMatchApi(params: {
+  portalRows: GstInvoiceRecord[];
+  booksRows: GstInvoiceRecord[];
+  rules: GstReconciliationRules;
+  note?: string;
+}): Promise<GstReconciledItem> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/reconcile/manual-match', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Manual match failed' }));
+    throw new Error(err.error || 'Failed to evaluate manual invoice match.');
+  }
+  const data = (await resp.json()) as { item: GstReconciledItem };
+  return data.item;
+}
+
+export async function exportGstReconciliationExcel(
+  result: GstReconciliationResult,
+  clientName: string
+): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/reconcile/export-excel', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ result, clientName }),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Export failed' }));
+    throw new Error(err.error || 'Failed to export reconciliation workbook.');
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `GSTR2B_Reconciliation_${clientName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${result.returnPeriod}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function exportGstExceptionAnalysisExcel(
+  payload: Record<string, unknown>,
+  clientName: string,
+  returnPeriod: string
+): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/exceptions/export-excel', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Export failed' }));
+    throw new Error(err.error || 'Failed to export exception analysis workbook.');
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `GSTR2B_Exceptions_${clientName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${returnPeriod}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function exportGstItcAnalysisExcel(
+  payload: Record<string, unknown>,
+  clientName: string,
+  returnPeriod: string
+): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/itc/export-excel', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Export failed' }));
+    throw new Error(err.error || 'Failed to export ITC analysis workbook.');
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `GST_ITC_Analysis_${clientName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${returnPeriod}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function runGstr1ReconciliationApi(payload: {
+  clientId: string;
+  gstin: string;
+  financialYear: string;
+  returnPeriod: string;
+  gstr1BatchIds: string[];
+  salesBatchIds: string[];
+  gstr1JobIds: string[];
+  salesJobIds: string[];
+  gstr1FallbackRows: GstNormalizedRowPreview[];
+  salesFallbackRows: GstNormalizedRowPreview[];
+  useSampleDataset?: boolean;
+  rules?: Partial<Gstr1ReconciliationRules>;
+}): Promise<Gstr1ReconciliationResult> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/gstr1/reconcile', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'GSTR-1 reconciliation failed' }));
+    throw new Error(err.error || 'Failed to run GSTR-1 vs Sales Register reconciliation.');
+  }
+  return (await resp.json()) as Gstr1ReconciliationResult;
+}
+
+export async function exportGstr1ReconciliationExcel(
+  result: Gstr1ReconciliationResult,
+  clientName: string
+): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/gstr1/export-excel', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ result, clientName }),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Export failed' }));
+    throw new Error(err.error || 'Failed to export GSTR-1 reconciliation workbook.');
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `GSTR1_Sales_Recon_${clientName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${result.returnPeriod}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function exportGstr3bComparisonExcel(
+  payload: Record<string, unknown>,
+  clientName: string,
+  returnPeriod: string
+): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/gstr3b/export-excel', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Export failed' }));
+    throw new Error(err.error || 'Failed to export GSTR-3B comparison workbook.');
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `GSTR3B_Comparison_${clientName.replace(/[^a-zA-Z0-9_-]/g, '_')}_${returnPeriod}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function exportBrandedGstReportPdf(
+  payload: GstReportExportPayload
+): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/reports/export-pdf', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'PDF export failed' }));
+    throw new Error(err.error || 'Failed to export GST PDF report.');
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const safeClient = (payload.client.name || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_');
+  a.download = `GST_${payload.reportKind}_${safeClient}_${payload.returnPeriod}.pdf`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function exportBrandedGstReportExcel(
+  payload: GstReportExportPayload
+): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/reports/export-excel', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Excel export failed' }));
+    throw new Error(err.error || 'Failed to export GST Excel report.');
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const safeClient = (payload.client.name || 'Client').replace(/[^a-zA-Z0-9_-]/g, '_');
+  a.download = `GST_${payload.reportKind}_${safeClient}_${payload.returnPeriod}.xlsx`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function exportSupplierMismatchPack(
+  format: 'pdf' | 'excel',
+  supplierName: string,
+  payload: GstReportExportPayload
+): Promise<void> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/supplier-followup/export-pack', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ format, supplierName, payload }),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'Export failed' }));
+    throw new Error(err.error || 'Failed to export supplier mismatch pack.');
+  }
+  const blob = await resp.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  const safeSup = (supplierName || 'Supplier').replace(/[^a-zA-Z0-9_-]/g, '_');
+  a.download = `Supplier_Mismatch_Pack_${safeSup}_${payload.returnPeriod}.${format === 'excel' ? 'xlsx' : 'pdf'}`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 5000);
+}
+
+export async function askGstAiAssistantApi(params: {
+  question: string;
+  conversationHistory: GstAiChatTurn[];
+  contextSnapshot: GstAiContextSnapshot;
+}): Promise<GstAiAssistantResponse> {
+  const headers = await getAuthHeaders();
+  const resp = await fetch('/api/gst/ai-assistant', {
+    method: 'POST',
+    headers: {
+      ...headers,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(params),
+  });
+  if (!resp.ok) {
+    const err = await resp.json().catch(() => ({ error: 'GST AI assistant request failed.' }));
+    throw new Error(err.error || 'Failed to get response from GST AI assistant.');
+  }
+  return (await resp.json()) as GstAiAssistantResponse;
+}
+
+
+
+
 
 

@@ -38,6 +38,9 @@
       "properties": {
         "clientCode": { "type": "string", "maxLength": 32 },
         "name": { "type": "string", "maxLength": 160 },
+        "legalName": { "type": "string", "maxLength": 180 },
+        "tradeName": { "type": "string", "maxLength": 180 },
+        "natureOfBusiness": { "type": "string", "maxLength": 160 },
         "entityType": { "type": "string", "enum": ["Individual", "Proprietorship", "Partnership", "LLP", "Company"] },
         "category": { "type": "string", "enum": ["Individual", "Business", "Company", "Startup", "NRI", "Trust", "HUF"] },
         "status": { "type": "string", "enum": ["active", "archived"] },
@@ -46,6 +49,7 @@
         "cin": { "type": "string", "maxLength": 32 },
         "otherRegistrations": { "type": "string", "maxLength": 300 },
         "gstRegistrations": { "type": "array", "description": "Up to 20 GST registration maps" },
+        "gstTaxConfig": { "type": "object", "description": "Client-wise GST tax configuration map" },
         "primaryEmail": { "type": "string", "format": "email", "maxLength": 160 },
         "phone": { "type": "string", "maxLength": 32 },
         "whatsappNumber": { "type": "string", "maxLength": 32 },
@@ -626,6 +630,428 @@
         "clientId", "clientName", "portalUserEmails", "action", "category", "description",
         "actorUid", "actorName", "actorRole", "createdAt"
       ]
+    },
+    "GstImportBatch": {
+      "title": "GstImportBatch",
+      "description": "Persisted GST dataset import history record (GSTR-2B, 2A, Purchase/Sales Registers, GSTR-1, GSTR-3B, CDNR, E-Invoice)",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "returnPeriod": { "type": "string", "maxLength": 32 },
+        "datasetType": { "type": "string", "enum": ["gstr_2b", "gstr_2a", "purchase_register", "sales_register", "gstr_1", "gstr_3b", "cdn_notes", "e_invoice", "other_export"] },
+        "fileName": { "type": "string", "maxLength": 260 },
+        "fileFormat": { "type": "string", "enum": ["xlsx", "csv", "json"] },
+        "fileSize": { "type": "number" },
+        "fileSha256": { "type": "string", "maxLength": 128 },
+        "storagePath": { "type": "string", "maxLength": 400 },
+        "jobId": { "type": "string", "maxLength": 128 },
+        "templateName": { "type": "string", "maxLength": 160 },
+        "status": { "type": "string", "enum": ["queued", "processing", "completed", "completed_with_errors", "failed"] },
+        "isDuplicateFile": { "type": "boolean" },
+        "duplicateOfBatchId": { "type": "string", "maxLength": 128 },
+        "totalRows": { "type": "number" },
+        "validRows": { "type": "number" },
+        "failedRowsCount": { "type": "number" },
+        "duplicateRowsCount": { "type": "number" },
+        "totalTaxableValue": { "type": "number" },
+        "totalIgst": { "type": "number" },
+        "totalCgst": { "type": "number" },
+        "totalSgst": { "type": "number" },
+        "totalCess": { "type": "number" },
+        "totalInvoiceValue": { "type": "number" },
+        "columnMapping": { "type": "object" },
+        "failedRowSamples": { "type": "array" },
+        "validRowSamples": { "type": "array" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "gstin", "financialYear", "returnPeriod", "datasetType",
+        "fileName", "fileFormat", "fileSize", "fileSha256", "storagePath", "jobId", "templateName",
+        "status", "isDuplicateFile", "duplicateOfBatchId", "totalRows", "validRows", "failedRowsCount",
+        "duplicateRowsCount", "totalTaxableValue", "totalIgst", "totalCgst", "totalSgst", "totalCess",
+        "totalInvoiceValue", "columnMapping", "failedRowSamples", "validRowSamples", "notes",
+        "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "GstImportTemplate": {
+      "title": "GstImportTemplate",
+      "description": "Reusable column-mapping template for GST Excel/CSV/JSON accounting imports",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "maxLength": 160 },
+        "datasetType": { "type": "string", "enum": ["gstr_2b", "gstr_2a", "purchase_register", "sales_register", "gstr_1", "gstr_3b", "cdn_notes", "e_invoice", "other_export"] },
+        "sourceSoftware": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 500 },
+        "columnMapping": { "type": "object" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "name", "datasetType", "sourceSoftware", "description", "columnMapping",
+        "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "GstReconciliationRun": {
+      "title": "GstReconciliationRun",
+      "description": "Client-wise GST reconciliation history record",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "returnPeriod": { "type": "string", "maxLength": 32 },
+        "reconciliationType": { "type": "string", "maxLength": 80 },
+        "sourceBatchIds": { "type": "array" },
+        "matchedCount": { "type": "number" },
+        "mismatchedCount": { "type": "number" },
+        "missingInBooksCount": { "type": "number" },
+        "missingInPortalCount": { "type": "number" },
+        "taxableVariance": { "type": "number" },
+        "itcVariance": { "type": "number" },
+        "status": { "type": "string", "enum": ["reconciled", "action_required", "in_review"] },
+        "summaryNote": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "gstin", "financialYear", "returnPeriod", "reconciliationType",
+        "sourceBatchIds", "matchedCount", "mismatchedCount", "missingInBooksCount",
+        "missingInPortalCount", "taxableVariance", "itcVariance", "status", "summaryNote",
+        "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "GstMatchCorrection": {
+      "title": "GstMatchCorrection",
+      "description": "Saved user reconciliation match corrections and learned supplier alias rules for future GST matching suggestions",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "supplierGstin": { "type": "string", "maxLength": 20 },
+        "booksGstin": { "type": "string", "maxLength": 20 },
+        "portalInvoiceNo": { "type": "string", "maxLength": 64 },
+        "booksInvoiceNo": { "type": "string", "maxLength": 64 },
+        "normalizedPortalNo": { "type": "string", "maxLength": 64 },
+        "normalizedBooksNo": { "type": "string", "maxLength": 64 },
+        "ruleScope": { "type": "string", "enum": ["invoice_pair", "supplier_prefix_alias", "branch_gstin_alias"] },
+        "portalPrefix": { "type": "string", "maxLength": 32 },
+        "booksPrefix": { "type": "string", "maxLength": 32 },
+        "note": { "type": "string", "maxLength": 500 },
+        "usageCount": { "type": "number" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "supplierGstin", "booksGstin", "portalInvoiceNo", "booksInvoiceNo",
+        "normalizedPortalNo", "normalizedBooksNo", "ruleScope", "portalPrefix", "booksPrefix",
+        "note", "usageCount", "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "GstExceptionFollowUp": {
+      "title": "GstExceptionFollowUp",
+      "description": "Pending supplier follow-up and historical mismatch tracking items arising from GSTR-2B exception analysis",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "returnPeriod": { "type": "string", "maxLength": 32 },
+        "supplierGstin": { "type": "string", "maxLength": 20 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "supplierContact": { "type": "string", "maxLength": 160 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "invoiceDate": { "type": "string", "maxLength": 32 },
+        "exceptionCode": { "type": "string", "enum": ["invoice_absent_in_2b", "invoice_absent_in_books", "tax_amount_differs", "gstin_mismatch", "duplicate_invoice", "credit_note_mismatch"] },
+        "suggestedAction": { "type": "string", "maxLength": 160 },
+        "itcAtRisk": { "type": "number" },
+        "taxableAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "supplier_contacted", "promised_next_gstr1", "resolved", "written_off"] },
+        "expectedResolutionPeriod": { "type": "string", "maxLength": 32 },
+        "followUpCount": { "type": "number" },
+        "lastContactedDate": { "type": "string", "maxLength": 32 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "gstin", "financialYear", "returnPeriod",
+        "supplierGstin", "supplierName", "supplierContact", "invoiceNumber", "invoiceDate",
+        "exceptionCode", "suggestedAction", "itcAtRisk", "taxableAmount", "status",
+        "expectedResolutionPeriod", "followUpCount", "lastContactedDate", "notes",
+        "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "GstItcAdjustment": {
+      "title": "GstItcAdjustment",
+      "description": "ITC reversal and reclaim tracking entries under Rule 37, Rule 42/43, and Section 17(5)",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "returnPeriod": { "type": "string", "maxLength": 32 },
+        "entryKind": { "type": "string", "enum": ["reversal", "reclaim"] },
+        "adjustmentType": { "type": "string", "enum": ["reversal_rule_37", "reversal_rule_42_43", "reversal_sec_17_5", "reversal_excess_claim", "reclaim_rule_37_paid", "reclaim_2b_appeared", "reclaim_other"] },
+        "gstr3bTableRef": { "type": "string", "maxLength": 64 },
+        "supplierGstin": { "type": "string", "maxLength": 20 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "igst": { "type": "number" },
+        "cgst": { "type": "number" },
+        "sgst": { "type": "number" },
+        "cess": { "type": "number" },
+        "totalAmount": { "type": "number" },
+        "status": { "type": "string", "enum": ["draft", "applied_in_3b", "reclaimed"] },
+        "reason": { "type": "string", "maxLength": 1000 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "gstin", "financialYear", "returnPeriod",
+        "entryKind", "adjustmentType", "gstr3bTableRef", "supplierGstin", "supplierName",
+        "invoiceNumber", "igst", "cgst", "sgst", "cess", "totalAmount", "status",
+        "reason", "dueDate", "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "GstItcReviewRecord": {
+      "title": "GstItcReviewRecord",
+      "description": "Legal ITC eligibility sign-off records and Section 17(5) blocked-credit checklist assessments",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "returnPeriod": { "type": "string", "maxLength": 32 },
+        "reviewKind": { "type": "string", "enum": ["invoice_eligibility", "blocked_checklist"] },
+        "itemKey": { "type": "string", "maxLength": 128 },
+        "supplierGstin": { "type": "string", "maxLength": 20 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "dataMatchStatus": { "type": "string", "maxLength": 40 },
+        "legalStatus": { "type": "string", "enum": ["pending_legal_review", "verified_eligible", "potentially_ineligible", "blocked_17_5", "deferred_rule_36_4", "pending_clarification"] },
+        "checklistSection": { "type": "string", "maxLength": 64 },
+        "checklistStatus": { "type": "string", "enum": ["pending_review", "verified_clean", "blocked_credit_identified", "not_applicable"] },
+        "itcAmount": { "type": "number" },
+        "blockedAmount": { "type": "number" },
+        "statutoryBasis": { "type": "string", "maxLength": 160 },
+        "reviewerNote": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "gstin", "financialYear", "returnPeriod",
+        "reviewKind", "itemKey", "supplierGstin", "supplierName", "invoiceNumber",
+        "dataMatchStatus", "legalStatus", "checklistSection", "checklistStatus",
+        "itcAmount", "blockedAmount", "statutoryBasis", "reviewerNote",
+        "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "GstItcClarification": {
+      "title": "GstItcClarification",
+      "description": "Pending legal/factual ITC clarification items tracked between CA firm and client",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "returnPeriod": { "type": "string", "maxLength": 32 },
+        "supplierGstin": { "type": "string", "maxLength": 20 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "invoiceNumber": { "type": "string", "maxLength": 64 },
+        "category": { "type": "string", "enum": ["legal_eligibility", "blocked_credit_17_5", "rule_37_payment", "hsn_classification", "rcm_applicability", "document_evidence"] },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "itcOnHold": { "type": "number" },
+        "question": { "type": "string", "maxLength": 1000 },
+        "assignedTo": { "type": "string", "maxLength": 120 },
+        "dueDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["open", "awaiting_client", "clarified_eligible", "confirmed_ineligible"] },
+        "resolutionNote": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "gstin", "financialYear", "returnPeriod",
+        "supplierGstin", "supplierName", "invoiceNumber", "category", "priority",
+        "itcOnHold", "question", "assignedTo", "dueDate", "status", "resolutionNote",
+        "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "Gst3bSnapshot": {
+      "title": "Gst3bSnapshot",
+      "description": "Monthly GSTR-3B return figures, GSTR-1/2B/Books baselines, and Imported/Calculated/Manual provenance tags for comparison and previous-month tracking",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "maxLength": 128 },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "gstin": { "type": "string", "maxLength": 20 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "returnPeriod": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["draft", "reviewed", "filed"] },
+        "outwardTaxable3b": { "type": "number" },
+        "outwardIgst3b": { "type": "number" },
+        "outwardCgst3b": { "type": "number" },
+        "outwardSgst3b": { "type": "number" },
+        "outwardCess3b": { "type": "number" },
+        "rcmTaxable3b": { "type": "number" },
+        "rcmTax3b": { "type": "number" },
+        "itcGrossIgst3b": { "type": "number" },
+        "itcGrossCgst3b": { "type": "number" },
+        "itcGrossSgst3b": { "type": "number" },
+        "itcGrossCess3b": { "type": "number" },
+        "itcReversedIgst3b": { "type": "number" },
+        "itcReversedCgst3b": { "type": "number" },
+        "itcReversedSgst3b": { "type": "number" },
+        "itcReversedCess3b": { "type": "number" },
+        "openingCreditIgst": { "type": "number" },
+        "openingCreditCgst": { "type": "number" },
+        "openingCreditSgst": { "type": "number" },
+        "openingCreditCess": { "type": "number" },
+        "interestPaid": { "type": "number" },
+        "lateFeePaid": { "type": "number" },
+        "manualCashIgst": { "type": "number" },
+        "manualCashCgst": { "type": "number" },
+        "manualCashSgst": { "type": "number" },
+        "manualCashCess": { "type": "number" },
+        "useManualCashPayment": { "type": "boolean" },
+        "gstr1Taxable": { "type": "number" },
+        "gstr1TotalTax": { "type": "number" },
+        "salesBooksTaxable": { "type": "number" },
+        "salesBooksTotalTax": { "type": "number" },
+        "gstr2bTotalItc": { "type": "number" },
+        "purchaseBooksTotalItc": { "type": "number" },
+        "fieldProvenance": { "type": "object" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "gstin", "financialYear", "returnPeriod", "status",
+        "outwardTaxable3b", "outwardIgst3b", "outwardCgst3b", "outwardSgst3b", "outwardCess3b",
+        "rcmTaxable3b", "rcmTax3b",
+        "itcGrossIgst3b", "itcGrossCgst3b", "itcGrossSgst3b", "itcGrossCess3b",
+        "itcReversedIgst3b", "itcReversedCgst3b", "itcReversedSgst3b", "itcReversedCess3b",
+        "openingCreditIgst", "openingCreditCgst", "openingCreditSgst", "openingCreditCess",
+        "interestPaid", "lateFeePaid",
+        "manualCashIgst", "manualCashCgst", "manualCashSgst", "manualCashCess", "useManualCashPayment",
+        "gstr1Taxable", "gstr1TotalTax", "salesBooksTaxable", "salesBooksTotalTax",
+        "gstr2bTotalItc", "purchaseBooksTotalItc",
+        "fieldProvenance", "notes", "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
+    },
+    "GstReportBrandingProfile": {
+      "title": "GST Report Branding & CA Signatory Profile",
+      "description": "CA firm branding, logo/signature storage references, signatory credentials, and client report styling preferences",
+      "type": "object",
+      "properties": {
+        "firmId": { "type": "string", "maxLength": 64 },
+        "firmName": { "type": "string", "maxLength": 160 },
+        "firmTagline": { "type": "string", "maxLength": 160 },
+        "firmFrn": { "type": "string", "maxLength": 40 },
+        "firmAddress": { "type": "string", "maxLength": 300 },
+        "firmEmail": { "type": "string", "maxLength": 160 },
+        "firmPhone": { "type": "string", "maxLength": 40 },
+        "logoStoragePath": { "type": "string", "maxLength": 260 },
+        "logoFileName": { "type": "string", "maxLength": 160 },
+        "signatureStoragePath": { "type": "string", "maxLength": 260 },
+        "signatureFileName": { "type": "string", "maxLength": 160 },
+        "signatoryName": { "type": "string", "maxLength": 120 },
+        "signatoryDesignation": { "type": "string", "maxLength": 120 },
+        "membershipNumber": { "type": "string", "maxLength": 40 },
+        "udin": { "type": "string", "maxLength": 40 },
+        "signingPlace": { "type": "string", "maxLength": 80 },
+        "accentColor": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "showClientBrandHeader": { "type": "boolean" },
+        "clientBannerNote": { "type": "string", "maxLength": 300 },
+        "footerDisclaimer": { "type": "string", "maxLength": 600 },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "updatedByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "firmId", "firmName", "firmTagline", "firmFrn", "firmAddress", "firmEmail", "firmPhone",
+        "logoStoragePath", "logoFileName", "signatureStoragePath", "signatureFileName",
+        "signatoryName", "signatoryDesignation", "membershipNumber", "udin", "signingPlace",
+        "accentColor", "showClientBrandHeader", "clientBannerNote", "footerDisclaimer",
+        "updatedBy", "updatedByName", "createdAt", "updatedAt"
+      ]
+    },
+    "GstSupplierFollowUpCase": {
+      "title": "GST Supplier Follow-Up Case",
+      "description": "Supplier-wise missing/mismatched invoice follow-up workflow with email/WhatsApp history, supplier responses, revised documents, and reconciliation tracking",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string", "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "clientName": { "type": "string", "maxLength": 160 },
+        "clientGstin": { "type": "string", "maxLength": 20 },
+        "financialYear": { "type": "string", "maxLength": 16 },
+        "returnPeriod": { "type": "string", "maxLength": 32 },
+        "supplierGstin": { "type": "string", "maxLength": 20 },
+        "supplierName": { "type": "string", "maxLength": 160 },
+        "supplierEmail": { "type": "string", "maxLength": 160 },
+        "supplierPhone": { "type": "string", "maxLength": 40 },
+        "supplierContactPerson": { "type": "string", "maxLength": 120 },
+        "whatsappOptIn": { "type": "boolean" },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "contacted", "awaiting_response", "committed_amendment", "revised_doc_received", "reconciled", "disputed"]
+        },
+        "priority": { "type": "string", "enum": ["high", "medium", "low"] },
+        "expectedResolutionPeriod": { "type": "string", "maxLength": 32 },
+        "totalTaxableAmount": { "type": "number" },
+        "totalItcAtRisk": { "type": "number" },
+        "recoveredItcAmount": { "type": "number" },
+        "invoiceCount": { "type": "number" },
+        "reconciledInvoiceCount": { "type": "number" },
+        "lastContactedAt": { "type": "string", "maxLength": 40 },
+        "lastChannel": { "type": "string", "enum": ["none", "email", "whatsapp", "phone", "portal"] },
+        "supplierResponseSummary": { "type": "string", "maxLength": 1000 },
+        "invoices": { "type": "array" },
+        "revisedDocuments": { "type": "array" },
+        "history": { "type": "array" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "clientId", "clientName", "clientGstin", "financialYear", "returnPeriod",
+        "supplierGstin", "supplierName", "supplierEmail", "supplierPhone", "supplierContactPerson",
+        "whatsappOptIn", "status", "priority", "expectedResolutionPeriod",
+        "totalTaxableAmount", "totalItcAtRisk", "recoveredItcAmount",
+        "invoiceCount", "reconciledInvoiceCount", "lastContactedAt", "lastChannel",
+        "supplierResponseSummary", "invoices", "revisedDocuments", "history",
+        "createdBy", "createdByName", "createdAt", "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -720,6 +1146,50 @@
     "/loginSessions/{sessionId}": {
       "schema": { "$ref": "#/entities/LoginSession" },
       "description": "Login activity history and active session management"
+    },
+    "/gstImportBatches/{batchId}": {
+      "schema": { "$ref": "#/entities/GstImportBatch" },
+      "description": "GST data import batches with SHA-256 duplicate detection, totals, and failed-row diagnostics"
+    },
+    "/gstImportTemplates/{templateId}": {
+      "schema": { "$ref": "#/entities/GstImportTemplate" },
+      "description": "Reusable GST column mapping templates for Tally, Zoho, Busy, SAP, and GSTN portal files"
+    },
+    "/gstReconciliations/{reconId}": {
+      "schema": { "$ref": "#/entities/GstReconciliationRun" },
+      "description": "Client-wise GST reconciliation runs and variance history"
+    },
+    "/gstMatchCorrections/{correctionId}": {
+      "schema": { "$ref": "#/entities/GstMatchCorrection" },
+      "description": "Saved user manual match corrections and learned supplier rules for future intelligent GST matching suggestions"
+    },
+    "/gstExceptionFollowUps/{followUpId}": {
+      "schema": { "$ref": "#/entities/GstExceptionFollowUp" },
+      "description": "Pending supplier follow-up items and historical mismatch tracking from GSTR-2B exception analysis"
+    },
+    "/gstItcAdjustments/{adjustmentId}": {
+      "schema": { "$ref": "#/entities/GstItcAdjustment" },
+      "description": "ITC reversal and reclaim tracking records under Rule 37, Rule 42/43, and Section 17(5)"
+    },
+    "/gstItcReviews/{reviewId}": {
+      "schema": { "$ref": "#/entities/GstItcReviewRecord" },
+      "description": "Invoice legal ITC eligibility sign-offs and Section 17(5) blocked-credit checklist assessments"
+    },
+    "/gstItcClarifications/{clarificationId}": {
+      "schema": { "$ref": "#/entities/GstItcClarification" },
+      "description": "Pending ITC clarification items awaiting client or supplier confirmation"
+    },
+    "/gst3bSnapshots/{snapshotId}": {
+      "schema": { "$ref": "#/entities/Gst3bSnapshot" },
+      "description": "Saved monthly GSTR-3B summaries, manual overrides, provenance metadata, and previous-month comparison baselines"
+    },
+    "/gstReportProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/GstReportBrandingProfile" },
+      "description": "CA firm branding, logo/signature asset references, signatory credentials, and client report styling preferences"
+    },
+    "/gstSupplierFollowUps/{caseId}": {
+      "schema": { "$ref": "#/entities/GstSupplierFollowUpCase" },
+      "description": "Supplier-wise missing/mismatched invoice follow-up cases with email/WhatsApp history, supplier responses, revised documents, and reconciliation updates"
     }
   }
 }
